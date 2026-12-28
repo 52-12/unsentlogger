@@ -1,9 +1,9 @@
-// UnsentLoggerUI — in-iMessage viewer for recovered unsent messages.
+// UnsentLoggerUI — inline recovered-message viewer for unsent iMessages.
 // Runs inside MobileSMS (com.apple.MobileSMS). Companion to UnsentLogger (imagent).
 //
-// Tapping an "unsent a message" stamp in a conversation expands a card with the
-// original text and images (read from imagent's log in /var/mobile/Library/SMS/UnsentLogger).
-// Tapping the same stamp again collapses the card.
+// Tapping an "unsent a message" stamp in a conversation expands an inline card with the
+// original text and images directly UNDER that line in the transcript (following messages
+// are pushed down). Tapping the same stamp again collapses it.
 //
 // It does NOT touch Notification Center / SpringBoard / APNs.
 
@@ -51,16 +51,6 @@ static id ULRetractionIMItem(id item) {
     id im = ULGet(item, "IMChatItem");
     if (!im) im = ULGet(item, "imMessageRetractionChatItem");
     return im;
-}
-
-// The transcript view controller's own view is the scrolling collection view, so its
-// subviews live in content coordinates. Overlay the card on the containing (chat)
-// controller's view instead, which is fixed in viewport coordinates.
-static UIView *ULHostView(UIViewController *vc) {
-    UIView *parentView = vc.parentViewController.view;
-    if (parentView && parentView.window) return parentView;
-    if (vc.view.window) return vc.view.window;
-    return parentView ?: vc.view;
 }
 
 #pragma mark - Reading imagent's log
@@ -121,12 +111,10 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
 @interface ULUnsentPanelView : UIView
 @property (nonatomic, copy) NSString *messageKey;
 @property (nonatomic, copy) void (^onClose)(void);
-@property (nonatomic, assign) BOOL floating;
 @property (nonatomic, assign) CGFloat panelHeight;
 + (instancetype)panelWithEvent:(NSDictionary *)event
                        baseDir:(NSString *)baseDir
                          width:(CGFloat)width
-                     maxHeight:(CGFloat)maxHeight
                     messageKey:(NSString *)key;
 @end
 
@@ -135,7 +123,6 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
 + (instancetype)panelWithEvent:(NSDictionary *)event
                        baseDir:(NSString *)baseDir
                          width:(CGFloat)width
-                     maxHeight:(CGFloat)maxHeight
                     messageKey:(NSString *)key {
     ULUnsentPanelView *panel = [[ULUnsentPanelView alloc] initWithFrame:CGRectMake(0, 0, width, 10)];
     panel.messageKey = key;
@@ -146,28 +133,23 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
     panel.layer.borderWidth = 0.5;
     panel.layer.borderColor = [UIColor separatorColor].CGColor;
     panel.clipsToBounds = YES;
-    [panel buildWithEvent:event baseDir:baseDir maxHeight:maxHeight];
+    [panel buildWithEvent:event baseDir:baseDir];
     return panel;
 }
 
-- (void)buildWithEvent:(NSDictionary *)event baseDir:(NSString *)baseDir maxHeight:(CGFloat)maxHeight {
+- (void)buildWithEvent:(NSDictionary *)event baseDir:(NSString *)baseDir {
     const CGFloat pad = 14.0;
     const CGFloat spacing = 10.0;
     CGFloat width = self.bounds.size.width;
     CGFloat contentW = MAX(40.0, width - pad * 2.0);
 
-    // Blurred material background.
-    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterial]];
-    blur.frame = self.bounds;
-    blur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self addSubview:blur];
+    self.backgroundColor = [UIColor secondarySystemBackgroundColor];
 
     // Header.
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(pad, 13.0, contentW - 32.0, 16.0)];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(pad, 12.0, contentW - 32.0, 16.0)];
     title.text = @"Original message";
     title.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
     title.textColor = [UIColor secondaryLabelColor];
-    title.adjustsFontForContentSizeCategory = YES;
     [self addSubview:title];
 
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -175,12 +157,12 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
                              withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12.0 weight:UIImageSymbolWeightSemibold]];
     [close setImage:xmark forState:UIControlStateNormal];
     close.tintColor = [UIColor secondaryLabelColor];
-    close.frame = CGRectMake(width - pad - 26.0, 8.0, 28.0, 28.0);
+    close.frame = CGRectMake(width - pad - 26.0, 7.0, 28.0, 28.0);
     close.accessibilityLabel = @"Close";
     [close addTarget:self action:@selector(handleClose) forControlEvents:UIControlEventTouchUpInside];
     [self addSubview:close];
 
-    CGFloat y = 13.0 + 18.0;
+    CGFloat y = 12.0 + 18.0;
     NSString *dateText = ULUnsentDateText(event);
     if (dateText.length) {
         UILabel *date = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, contentW, 14.0)];
@@ -190,19 +172,8 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
         [self addSubview:date];
         y += 17.0;
     }
-    CGFloat fixedTop = y + 3.0;
 
-    // Scrollable body.
-    UIScrollView *scroll = [[UIScrollView alloc] init];
-    scroll.backgroundColor = [UIColor clearColor];
-    scroll.showsVerticalScrollIndicator = YES;
-    scroll.alwaysBounceVertical = NO;
-    scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-    UIView *content = [[UIView alloc] init];
-    content.backgroundColor = [UIColor clearColor];
-    [scroll addSubview:content];
-
-    CGFloat cy = 0.0;
+    CGFloat cy = y + 1.0;
     BOOL hasBlock = NO;
 
     NSString *text = [event[@"text"] isKindOfClass:[NSString class]] ? event[@"text"] : @"";
@@ -221,7 +192,7 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
         CGSize fit = [tv sizeThatFits:CGSizeMake(contentW, CGFLOAT_MAX)];
         CGFloat h = ceil(fit.height);
         tv.frame = CGRectMake(pad, cy, contentW, h);
-        [content addSubview:tv];
+        [self addSubview:tv];
         cy += h + spacing;
         hasBlock = YES;
     }
@@ -255,7 +226,7 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
             iv.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.12];
             iv.frame = CGRectMake(pad, cy, contentW, h);
             iv.accessibilityLabel = name;
-            [content addSubview:iv];
+            [self addSubview:iv];
             cy += h + spacing;
             hasBlock = YES;
         } else {
@@ -272,7 +243,7 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
             CGSize sz = [l sizeThatFits:CGSizeMake(contentW, CGFLOAT_MAX)];
             CGFloat h = ceil(sz.height);
             l.frame = CGRectMake(pad, cy, contentW, h);
-            [content addSubview:l];
+            [self addSubview:l];
             cy += h + spacing;
             hasBlock = YES;
         }
@@ -283,22 +254,12 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
         l.text = @"(no recoverable content)";
         l.font = [UIFont italicSystemFontOfSize:13.0];
         l.textColor = [UIColor secondaryLabelColor];
-        [content addSubview:l];
+        [self addSubview:l];
         cy += 20.0 + spacing;
         hasBlock = YES;
     }
     if (hasBlock) cy -= spacing;
-    CGFloat bodyH = MAX(cy + 12.0, 28.0);
-
-    CGFloat maxBodyH = MAX(60.0, maxHeight - fixedTop);
-    CGFloat viewportH = MIN(bodyH, maxBodyH);
-    self.panelHeight = fixedTop + viewportH;
-
-    scroll.frame = CGRectMake(0.0, fixedTop, width, viewportH);
-    content.frame = CGRectMake(0.0, 0.0, width, bodyH);
-    scroll.contentSize = CGSizeMake(width, bodyH);
-    scroll.scrollEnabled = (bodyH > viewportH + 0.5);
-    [self addSubview:scroll];
+    self.panelHeight = MAX(cy + 12.0, 28.0);
 }
 
 - (void)handleClose {
@@ -307,182 +268,232 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
 
 @end
 
-#pragma mark - Panel lifecycle
+#pragma mark - Inline expansion state
 
-static char ULPanelAssocKey;
-static char ULAnchorGUIDKey;
-static char ULAnchorPartKey;
+static char ULCellKeyAssoc;
+static const CGFloat ULExpandedSideMargin = 16.0;
+static const CGFloat ULExpandedTopGap = 6.0;
+static const CGFloat ULExpandedBottomGap = 10.0;
 
-static void ULCollapsePanel(UIViewController *vc, BOOL animated) {
-    if (!vc) return;
-    ULUnsentPanelView *panel = objc_getAssociatedObject(vc, &ULPanelAssocKey);
-    objc_setAssociatedObject(vc, &ULPanelAssocKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(vc, &ULAnchorGUIDKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(vc, &ULAnchorPartKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (!panel) return;
-    if (!animated) {
-        [panel removeFromSuperview];
-        return;
-    }
-    [UIView animateWithDuration:0.16 delay:0.0
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                     animations:^{
-                         panel.alpha = 0.0;
-                         panel.transform = CGAffineTransformMakeScale(0.97, 0.97);
-                     }
-                     completion:^(__unused BOOL finished) {
-                         [panel removeFromSuperview];
-                     }];
+static NSString *ULExpandedKey = nil;
+static NSString *ULExpandedGUID = nil;
+static long long ULExpandedPart = 0;
+static CGFloat ULExpandedExtra = 0.0;
+static CGFloat ULExpandedBaseHeight = 0.0;
+static CGFloat ULExpandedStampCenterY = -1.0;
+static ULUnsentPanelView *ULExpandedPanel = nil;
+static __weak UIViewController *ULExpandedVC = nil;
+
+static Class ULRetractionChatItemClass(void) {
+    static Class cls;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cls = NSClassFromString(@"CKMessageRetractionChatItem"); });
+    return cls;
 }
 
-static BOOL ULComputePanelFrame(UIViewController *vc, ULUnsentPanelView *panel, CGRect *outFrame) {
-    if (!vc || !panel || !vc.isViewLoaded) return NO;
-    UIView *host = ULHostView(vc);
-    CGFloat W = host.bounds.size.width, H = host.bounds.size.height;
-    if (W <= 0.0 || H <= 0.0) return NO;
-    CGFloat pw = panel.bounds.size.width;
-    CGFloat ph = panel.panelHeight;
-    CGFloat x = floor((W - pw) / 2.0);
-    CGFloat topLimit = host.safeAreaInsets.top + 8.0;
-    CGFloat bottomLimit = H - host.safeAreaInsets.bottom - 8.0;
+static BOOL ULIsRetractionChatItem(id item) {
+    Class cls = ULRetractionChatItemClass();
+    return cls && item && [item isKindOfClass:cls];
+}
 
+static NSString *ULKeyForChatItem(id item) {
+    if (!ULIsRetractionChatItem(item)) return nil;
+    id im = ULRetractionIMItem(item);
+    if (!im) return nil;
+    if (![im respondsToSelector:sel_registerName("messageGUID")]) return nil;
+    if (![im respondsToSelector:sel_registerName("partIndex")]) return nil;
+    id g = ULGet(im, "messageGUID");
+    if (![g isKindOfClass:[NSString class]] || ![(NSString *)g length]) return nil;
+    return [NSString stringWithFormat:@"%@|%lld", (NSString *)g, ULLongMsg(im, "partIndex")];
+}
+
+static BOOL ULShouldExpandChatItem(id item) {
+    if (!ULExpandedKey.length || !ULExpandedVC || !item) return NO;
+    if (!ULIsRetractionChatItem(item)) return NO;
+    id key = ULKeyForChatItem(item);
+    return [key isKindOfClass:[NSString class]] && [key isEqualToString:ULExpandedKey];
+}
+
+static void ULReloadTranscriptLayout(UIViewController *vc) {
     UICollectionView *cv = ULCollectionView(vc);
-    if (cv) {
-        CGRect cvRect = [cv convertRect:cv.bounds toView:host];
-        CGFloat contentBottom = CGRectGetMaxY(cvRect) - MAX(cv.adjustedContentInset.bottom, 0.0) - 8.0;
-        if (contentBottom > topLimit + 100.0 && contentBottom < bottomLimit) bottomLimit = contentBottom;
-    }
-    if (bottomLimit - topLimit < ph) {
-        bottomLimit = H - 8.0;
-    }
-
-    CGFloat y = 0.0;
-    if (panel.floating) {
-        y = bottomLimit - ph - 10.0;
+    if (!cv) return;
+    id layout = ULGet(cv, "collectionViewLayout");
+    SEL reloadSel = sel_registerName("reloadLayout");
+    if (layout && [layout respondsToSelector:reloadSel]) {
+        ((void (*)(id, SEL))objc_msgSend)(layout, reloadSel);
     } else {
-        NSArray *items = ULChatItems(vc);
-        NSString *anchorGUID = objc_getAssociatedObject(vc, &ULAnchorGUIDKey);
-        long long anchorPart = [objc_getAssociatedObject(vc, &ULAnchorPartKey) longLongValue];
-        if (![anchorGUID isKindOfClass:[NSString class]] || !anchorGUID.length || !cv) return NO;
-        NSUInteger idx = NSNotFound;
-        NSUInteger guidOnlyIdx = NSNotFound;
-        for (NSUInteger i = 0; i < items.count; i++) {
-            id im = ULGet(items[i], "IMChatItem");
-            if (!im) continue;
-            id g = ULGet(im, "messageGUID");
-            if (![g isKindOfClass:[NSString class]] || ![(NSString *)g isEqualToString:anchorGUID]) continue;
-            if (guidOnlyIdx == NSNotFound) guidOnlyIdx = i;
-            if (ULLongMsg(im, "partIndex") == anchorPart) { idx = i; break; }
-        }
-        if (idx == NSNotFound) idx = guidOnlyIdx;
-        if (idx == NSNotFound) return NO;
-        NSIndexPath *ip = [NSIndexPath indexPathForItem:(NSInteger)idx inSection:0];
-        UICollectionViewCell *cell = [cv cellForItemAtIndexPath:ip];
-        if (!cell) return NO;
-        CGRect anchor = [cell convertRect:cell.bounds toView:host];
-        if (CGRectIsEmpty(anchor) || !CGRectIntersectsRect(anchor, host.bounds)) return NO;
-        CGFloat below = CGRectGetMaxY(anchor) + 6.0;
-        CGFloat above = CGRectGetMinY(anchor) - 6.0 - ph;
-        if (below + ph <= bottomLimit) {
-            y = below;
-        } else if (above >= topLimit) {
-            y = above;
-        } else {
-            y = MAX(topLimit, bottomLimit - ph);
-        }
+        ((void (*)(id, SEL))objc_msgSend)(cv, sel_registerName("reloadData"));
     }
-    if (y + ph > bottomLimit) y = bottomLimit - ph;
-    if (y < topLimit) y = topLimit;
-    *outFrame = CGRectMake(x, y, pw, ph);
-    return YES;
 }
 
-static void ULUpdatePanelPosition(UIViewController *vc, BOOL collapseIfAnchorGone) {
-    ULUnsentPanelView *panel = objc_getAssociatedObject(vc, &ULPanelAssocKey);
-    if (!panel) return;
-    CGRect f;
-    if (!ULComputePanelFrame(vc, panel, &f)) {
-        if (collapseIfAnchorGone) ULCollapsePanel(vc, NO);
+static void ULCollapseExpanded(UIViewController *vc, BOOL reloadLayout) {
+    if (ULExpandedPanel) [ULExpandedPanel removeFromSuperview];
+    ULExpandedPanel = nil;
+    ULExpandedKey = nil;
+    ULExpandedGUID = nil;
+    ULExpandedPart = 0;
+    ULExpandedExtra = 0.0;
+    ULExpandedBaseHeight = 0.0;
+    ULExpandedStampCenterY = -1.0;
+    if (vc && ULExpandedVC == vc) ULExpandedVC = nil;
+    if (reloadLayout && vc) ULReloadTranscriptLayout(vc);
+}
+
+static void ULResetStampCell(UIView *cell) {
+    if (!cell) return;
+    objc_setAssociatedObject(cell, &ULCellKeyAssoc, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (ULExpandedPanel && ULExpandedPanel.superview == cell) {
+        [ULExpandedPanel removeFromSuperview];
+    }
+}
+
+static void ULPrepareStampCell(UIView *cell, id item) {
+    if (!cell) return;
+    NSString *key = ULKeyForChatItem(item);
+    if (key.length) {
+        objc_setAssociatedObject(cell, &ULCellKeyAssoc, key, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    } else {
+        objc_setAssociatedObject(cell, &ULCellKeyAssoc, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (ULExpandedPanel && ULExpandedPanel.superview == cell &&
+        !(key.length && ULExpandedKey.length && [key isEqualToString:ULExpandedKey])) {
+        [ULExpandedPanel removeFromSuperview];
+    }
+}
+
+// Runs after the stamp cell's own -layoutSubviews. If this cell hosts the open
+// recovered message, the stamp text is confined to the top (normal-height) band and
+// the card is laid out directly below it, inside the taller cell.
+static void ULAdjustStampCell(UIView *cell) {
+    if (!cell || ![cell isKindOfClass:[UIView class]]) return;
+    ULUnsentPanelView *panel = ULExpandedPanel;
+    NSString *key = objc_getAssociatedObject(cell, &ULCellKeyAssoc);
+    BOOL expanded = (panel && ULExpandedKey.length && key.length && [key isEqualToString:ULExpandedKey]);
+    if (!expanded) {
+        if (panel && panel.superview == cell) [panel removeFromSuperview];
         return;
     }
-    if (!CGRectEqualToRect(panel.frame, f)) panel.frame = f;
+    CGFloat W = CGRectGetWidth(cell.bounds);
+    CGFloat H = CGRectGetHeight(cell.bounds);
+    if (W <= 1.0 || H <= 1.0) return;
+
+    CGFloat extra = ULExpandedExtra;
+    CGFloat baseH = ULExpandedBaseHeight > 0.0 ? ULExpandedBaseHeight : MAX(0.0, H - extra);
+    if (baseH > H) baseH = H;
+
+    UIView *stamp = ULGet(cell, "stampTextView");
+    if (stamp) {
+        CGFloat maxW = MAX(40.0, W - ULExpandedSideMargin * 2.0);
+        CGSize fit = [stamp sizeThatFits:CGSizeMake(maxW, CGFLOAT_MAX)];
+        CGFloat sw = fit.width;
+        CGFloat sh = fit.height;
+        if (sw <= 0.0) sw = CGRectGetWidth(stamp.bounds);
+        if (sh <= 0.0) sh = CGRectGetHeight(stamp.bounds);
+        sw = MIN(sw, maxW);
+        sh = MIN(sh, baseH > 0.0 ? baseH : sh);
+        CGFloat sx = (W - sw) / 2.0;
+        CGFloat sy = (ULExpandedStampCenterY > 0.0) ? (ULExpandedStampCenterY - sh / 2.0) : ((baseH - sh) / 2.0);
+        CGRect f = stamp.frame;
+        if (fabs(CGRectGetMinX(f) - sx) > 0.5 || fabs(CGRectGetMinY(f) - sy) > 0.5 ||
+            fabs(CGRectGetWidth(f) - sw) > 0.5 || fabs(CGRectGetHeight(f) - sh) > 0.5) {
+            stamp.frame = CGRectMake(sx, sy, sw, sh);
+        }
+    }
+
+    if (panel.superview != cell) {
+        [panel removeFromSuperview];
+        [cell addSubview:panel];
+    }
+    CGFloat pw = MIN(CGRectGetWidth(panel.bounds), W - ULExpandedSideMargin * 2.0);
+    CGFloat ph = panel.panelHeight;
+    CGRect target = CGRectMake(ULExpandedSideMargin, baseH + ULExpandedTopGap, pw, ph);
+    if (!CGRectEqualToRect(panel.frame, target)) {
+        panel.frame = target;
+    }
 }
 
 static BOOL ULHandleRetractionTap(UIViewController *vc, id item) {
     @try {
-        if (!vc || !item || !vc.isViewLoaded) return NO;
+        if (!vc || !item) return NO;
         id imItem = ULRetractionIMItem(item);
         if (!imItem) {
-            ULCollapsePanel(vc, YES);
+            if (ULExpandedKey.length) ULCollapseExpanded(vc, YES);
             return NO;
         }
         if (ULBoolMsg(imItem, "isFailedRetraction")) {
             // A failed retraction can be retried through Apple's own confirmation alert.
             return NO;
         }
-        NSString *guid = ULGet(imItem, "messageGUID");
-        if (![guid isKindOfClass:[NSString class]] || !guid.length) {
-            ULCollapsePanel(vc, YES);
+        id guidObj = ULGet(imItem, "messageGUID");
+        if (![guidObj isKindOfClass:[NSString class]] || ![(NSString *)guidObj length]) {
+            if (ULExpandedKey.length) ULCollapseExpanded(vc, YES);
             return NO;
         }
+        NSString *guid = (NSString *)guidObj;
         long long partIndex = ULLongMsg(imItem, "partIndex");
         NSDictionary *event = ULLoadUnsentEvent(guid, partIndex);
         if (!event) {
-            ULCollapsePanel(vc, YES);
+            if (ULExpandedKey.length) ULCollapseExpanded(vc, YES);
             return NO;
         }
 
         NSString *key = [NSString stringWithFormat:@"%@|%lld", guid, partIndex];
-        ULUnsentPanelView *existing = objc_getAssociatedObject(vc, &ULPanelAssocKey);
-        if (existing && [existing.messageKey isEqualToString:key]) {
-            ULCollapsePanel(vc, YES);
+        if (ULExpandedKey.length && [ULExpandedKey isEqualToString:key]) {
+            ULCollapseExpanded(vc, YES);
             return YES;
         }
-        if (existing) ULCollapsePanel(vc, NO);
 
-        UIView *host = ULHostView(vc);
-        CGFloat maxH = MIN(380.0, host.bounds.size.height * 0.5);
-        CGFloat width = MIN(host.bounds.size.width - 24.0, 440.0);
-        if (width < 200.0 || maxH < 120.0) return NO;
+        UICollectionView *cv = ULCollectionView(vc);
+        if (!cv) return NO;
+        CGFloat W = CGRectGetWidth(cv.bounds);
+        if (W < 200.0) W = CGRectGetWidth(UIScreen.mainScreen.bounds);
+        CGFloat panelW = W - ULExpandedSideMargin * 2.0;
+        if (panelW < 120.0) return NO;
 
+        // Capture the unexpanded geometry of the tapped row, so the stamp and card
+        // stay put if the cell's height changes through an animation/layout pass.
+        CGFloat baseH = 0.0;
+        CGFloat stampCenterY = -1.0;
+        NSUInteger itemIndex = [ULChatItems(vc) indexOfObjectIdenticalTo:item];
+        if (itemIndex != NSNotFound) {
+            NSIndexPath *ip = [NSIndexPath indexPathForItem:(NSInteger)itemIndex inSection:0];
+            UICollectionViewCell *cell = [cv cellForItemAtIndexPath:ip];
+            if (cell) {
+                baseH = CGRectGetHeight(cell.bounds);
+                UIView *stamp = ULGet(cell, "stampTextView");
+                if (stamp) {
+                    CGPoint center = [stamp convertPoint:CGPointMake(CGRectGetMidX(stamp.bounds), CGRectGetMidY(stamp.bounds)) toView:cell];
+                    stampCenterY = center.y;
+                }
+            }
+        }
+
+        if (ULExpandedVC && ULExpandedVC != vc) {
+            ULCollapseExpanded(ULExpandedVC, NO);
+        }
+        if (ULExpandedPanel) [ULExpandedPanel removeFromSuperview];
         ULUnsentPanelView *panel = [ULUnsentPanelView panelWithEvent:event
                                                              baseDir:ULBaseDir
-                                                               width:width
-                                                           maxHeight:maxH
+                                                               width:panelW
                                                           messageKey:key];
         if (!panel) return NO;
 
-        objc_setAssociatedObject(vc, &ULAnchorGUIDKey, guid, OBJC_ASSOCIATION_COPY_NONATOMIC);
-        objc_setAssociatedObject(vc, &ULAnchorPartKey, @(partIndex), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(vc, &ULPanelAssocKey, panel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-
-        CGRect frame;
-        panel.floating = NO;
-        if (!ULComputePanelFrame(vc, panel, &frame)) {
-            // The item is not in the transcript's chat items (for example a synthetic
-            // test item): show the card as a floating overlay near the bottom instead.
-            panel.floating = YES;
-            if (!ULComputePanelFrame(vc, panel, &frame)) {
-                ULCollapsePanel(vc, NO);
-                return NO;
-            }
-        }
-        panel.frame = frame;
-        panel.transform = CGAffineTransformMakeScale(0.97, 0.97);
-        panel.alpha = 0.0;
         __weak UIViewController *weakVC = vc;
         panel.onClose = ^{
             UIViewController *strongVC = weakVC;
-            if (strongVC) ULCollapsePanel(strongVC, YES);
+            if (strongVC) ULCollapseExpanded(strongVC, YES);
         };
-        [host addSubview:panel];
-        [UIView animateWithDuration:0.18 delay:0.0
-                            options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                         animations:^{
-                             panel.alpha = 1.0;
-                             panel.transform = CGAffineTransformIdentity;
-                         }
-                         completion:nil];
+
+        ULExpandedPanel = panel;
+        ULExpandedKey = [key copy];
+        ULExpandedGUID = [guid copy];
+        ULExpandedPart = partIndex;
+        ULExpandedExtra = ULExpandedTopGap + panel.panelHeight + ULExpandedBottomGap;
+        ULExpandedBaseHeight = baseH;
+        ULExpandedStampCenterY = stampCenterY;
+        ULExpandedVC = vc;
+
+        ULReloadTranscriptLayout(vc);
         return YES;
     } @catch (__unused NSException *e) {
         return NO;
@@ -490,6 +501,41 @@ static BOOL ULHandleRetractionTap(UIViewController *vc, id item) {
 }
 
 #pragma mark - Hooks
+
+%hook CKChatItem
+
+- (CGSize)size {
+    CGSize s = %orig;
+    if (ULExpandedExtra > 0.0 && ULShouldExpandChatItem(self)) {
+        s.height += ULExpandedExtra;
+    }
+    return s;
+}
+
+%end
+
+%hook CKTranscriptCell
+
+- (void)layoutSubviews {
+    %orig;
+    ULAdjustStampCell((UIView *)self);
+}
+
+%end
+
+%hook CKTranscriptStampCell
+
+- (void)configureForChatItem:(id)item context:(id)context {
+    %orig;
+    ULPrepareStampCell((UIView *)self, item);
+}
+
+- (void)prepareForReuse {
+    %orig;
+    ULResetStampCell((UIView *)self);
+}
+
+%end
 
 %hook CKTranscriptCollectionViewController
 
@@ -506,15 +552,10 @@ static BOOL ULHandleRetractionTap(UIViewController *vc, id item) {
     %orig;
 }
 
-- (void)scrollViewDidScroll:(UIScrollView *)scrollView {
-    %orig;
-    ULUpdatePanelPosition((UIViewController *)self, YES);
-}
-
 %end
 
 %ctor {
     @autoreleasepool {
-        NSLog(@"[UnsentLoggerUI] loaded in MobileSMS; log dir=%@", ULBaseDir);
+        NSLog(@"[UnsentLoggerUI] loaded in MobileSMS (inline); log dir=%@", ULBaseDir);
     }
 }
