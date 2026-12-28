@@ -37,7 +37,7 @@ The recovered message is rendered like native iMessage balloons from the sender,
 - outgoing ("You unsent a message") — blue (`systemBlue`) balloons, right-aligned, white text
 - the text and every attachment are **separate balloons** stacked 2 pt apart (like iMessage multipart messages), with an iMessage-style tail on the last balloon
 - balloon width hugs the content up to the available width (max 320 pt); text scales with Dynamic Type; links are detected, underlined and open in Safari
-- images render as their own rounded balloon (capped at 230 pt tall) and tapping one opens a full-screen black viewer with pinch/double-tap zoom and an ✕ button; unavailable attachments are listed as a note balloon
+- images render as their own rounded balloon (capped at 230 pt tall) and tapping one opens the native iOS Quick Look viewer (`QLPreviewController`) on the saved image file, with system zoom, share and Done controls; unavailable attachments are listed as a note balloon
 - expanding auto-scrolls the balloons into view and animates them in; tapping the stamp again animates them out
 
 ## Logs on the device
