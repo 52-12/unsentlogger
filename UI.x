@@ -324,6 +324,45 @@ static void ULReloadTranscriptLayout(UIViewController *vc) {
     } else {
         ((void (*)(id, SEL))objc_msgSend)(cv, sel_registerName("reloadData"));
     }
+    [cv layoutIfNeeded];
+}
+
+// Brings the expanded stamp cell (including the whole recovered card) into view if
+// the card now extends past the visible transcript area.
+static void ULEnsureExpandedVisible(UIViewController *vc) {
+    UICollectionView *cv = ULCollectionView(vc);
+    if (!cv || !ULExpandedKey.length) return;
+    NSArray *items = ULChatItems(vc);
+    NSUInteger idx = NSNotFound;
+    for (NSUInteger i = 0; i < items.count; i++) {
+        NSString *key = ULKeyForChatItem(items[i]);
+        if ([key isKindOfClass:[NSString class]] && [key isEqualToString:ULExpandedKey]) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx == NSNotFound) return;
+    NSIndexPath *ip = [NSIndexPath indexPathForItem:(NSInteger)idx inSection:0];
+    UICollectionViewCell *cell = [cv cellForItemAtIndexPath:ip];
+    if (!cell) return;
+    CGRect frame = cell.frame;
+    UIEdgeInsets inset = cv.adjustedContentInset;
+    CGRect bounds = cv.bounds;
+    CGPoint off = cv.contentOffset;
+    CGFloat visibleTop = off.y + inset.top;
+    CGFloat visibleBottom = off.y + bounds.size.height - inset.bottom;
+    CGFloat delta = 0.0;
+    if (CGRectGetMaxY(frame) > visibleBottom + 0.5) {
+        delta = CGRectGetMaxY(frame) - visibleBottom;
+    } else if (CGRectGetMinY(frame) < visibleTop - 0.5) {
+        delta = CGRectGetMinY(frame) - visibleTop;
+    }
+    if (fabs(delta) < 0.5) return;
+    CGFloat newY = off.y + delta;
+    CGFloat minY = -inset.top;
+    CGFloat maxY = MAX(minY, cv.contentSize.height - bounds.size.height + inset.bottom);
+    newY = MIN(MAX(newY, minY), maxY);
+    [cv setContentOffset:CGPointMake(off.x, newY) animated:YES];
 }
 
 static void ULCollapseExpanded(UIViewController *vc, BOOL reloadLayout) {
@@ -494,6 +533,7 @@ static BOOL ULHandleRetractionTap(UIViewController *vc, id item) {
         ULExpandedVC = vc;
 
         ULReloadTranscriptLayout(vc);
+        ULEnsureExpandedVisible(vc);
         return YES;
     } @catch (__unused NSException *e) {
         return NO;
