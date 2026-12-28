@@ -6,9 +6,12 @@ Built for iPhone14,5 / iOS 16.1 (20B82), but should work on iOS 16.x.
 
 ## How it works
 
-The dylib is injected only into `imagent` (`com.apple.imagent`), the daemon that loads `IMDaemonCore` and owns `sms.db`.
+The package contains two dylibs:
 
-Hooks:
+- **UnsentLogger** — injected only into `imagent` (`com.apple.imagent`), the daemon that loads `IMDaemonCore` and owns `sms.db`. It records unsent messages and images.
+- **UnsentLoggerUI** — injected only into `MobileSMS` (the Messages app). It reads the log written by imagent and adds the in-conversation viewer.
+
+Hooks (daemon):
 
 | Process / class | Method | Why |
 |---|---|---|
@@ -17,6 +20,17 @@ Hooks:
 | imagent / `IMDAttachmentStore` | `storeAttachment:...` and `updateAttachment:...` | copies each attachment into a rolling cache while it still exists, so unsent images survive even if the daemon deletes the original first |
 
 An iMessage unsend command carries only the target GUID/part index — never the original text. That is why the tweak caches messages on arrival instead of trying to reconstruct them at retract time. Duplicate detections between the hooks are suppressed by GUID + part index.
+
+### In-iMessage viewer
+
+`UnsentLoggerUI` hooks the transcript view controller in ChatKit (used by MobileSMS):
+
+| Class | Method | Why |
+|---|---|---|
+| `CKTranscriptCollectionViewController` | `-_handleTapOnMessageRetractionChatItem:` | called when the "You unsent a message" / "<Name> unsent a message" stamp is tapped. If the log has the original content for that message GUID + part index, the hook shows (or hides, on a second tap) the recovered card instead of doing nothing. |
+| `CKTranscriptCollectionViewController` | `-scrollViewDidScroll:` | keeps the card attached under (or above) its stamp while scrolling; hides it if the stamp scrolls off screen. |
+
+The card shows **"Original message"**, the unsend date, the original text (selectable), and images from `attachments/`; missing images are listed with a note. It is capped at half the screen and scrolls internally. It has an ✕ button, and tapping the same "unsent a message" line again collapses it. Tapping a different retraction line replaces the card. If there is no logged event for a message, the tap falls through to Apple's normal behavior (for example the retry alert on a failed retraction).
 
 ## Logs on the device
 
@@ -40,16 +54,18 @@ Key fields in `unsent.jsonl`:
 ## Install
 
 ```sh
-scp packages/com.local.unsentlogger_1.0.0_iphoneos-arm64.deb root@<device>:/tmp/
-ssh root@<device> 'dpkg -i /tmp/com.local.unsentlogger_1.0.0_iphoneos-arm64.deb'
+scp packages/com.local.unsentlogger_1.1.0_iphoneos-arm64.deb root@<device>:/tmp/
+ssh root@<device> 'dpkg -i /tmp/com.local.unsentlogger_1.1.0_iphoneos-arm64.deb'
 ```
 
-Then reload `imagent` so ElleKit injects the new dylib (respring also works):
+Then reload `imagent` so ElleKit injects the new daemon dylib (respring also works):
 
 ```sh
 launchctl bootout user/501/com.apple.imagent
 launchctl bootstrap user/501 /System/Library/LaunchDaemons/com.apple.imagent.plist
 ```
+
+Close and reopen the Messages app so MobileSMS loads `UnsentLoggerUI.dylib`.
 
 Uninstall: `dpkg -r com.local.unsentlogger` (the log folder is left in place; delete it manually if desired).
 

@@ -53,6 +53,16 @@ static id ULRetractionIMItem(id item) {
     return im;
 }
 
+// The transcript view controller's own view is the scrolling collection view, so its
+// subviews live in content coordinates. Overlay the card on the containing (chat)
+// controller's view instead, which is fixed in viewport coordinates.
+static UIView *ULHostView(UIViewController *vc) {
+    UIView *parentView = vc.parentViewController.view;
+    if (parentView && parentView.window) return parentView;
+    if (vc.view.window) return vc.view.window;
+    return parentView ?: vc.view;
+}
+
 #pragma mark - Reading imagent's log
 
 static NSDictionary *ULLoadUnsentEvent(NSString *guid, long long partIndex) {
@@ -327,7 +337,7 @@ static void ULCollapsePanel(UIViewController *vc, BOOL animated) {
 
 static BOOL ULComputePanelFrame(UIViewController *vc, ULUnsentPanelView *panel, CGRect *outFrame) {
     if (!vc || !panel || !vc.isViewLoaded) return NO;
-    UIView *host = vc.view;
+    UIView *host = ULHostView(vc);
     CGFloat W = host.bounds.size.width, H = host.bounds.size.height;
     if (W <= 0.0 || H <= 0.0) return NO;
     CGFloat pw = panel.bounds.size.width;
@@ -430,7 +440,7 @@ static BOOL ULHandleRetractionTap(UIViewController *vc, id item) {
         }
         if (existing) ULCollapsePanel(vc, NO);
 
-        UIView *host = vc.view;
+        UIView *host = ULHostView(vc);
         CGFloat maxH = MIN(380.0, host.bounds.size.height * 0.5);
         CGFloat width = MIN(host.bounds.size.width - 24.0, 440.0);
         if (width < 200.0 || maxH < 120.0) return NO;
@@ -484,6 +494,14 @@ static BOOL ULHandleRetractionTap(UIViewController *vc, id item) {
 %hook CKTranscriptCollectionViewController
 
 - (void)_handleTapOnMessageRetractionChatItem:(id)item {
+    if (![NSThread isMainThread]) {
+        // UIKit work must run on the main thread. Real taps already arrive there.
+        UIViewController *vc = (UIViewController *)self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ULHandleRetractionTap(vc, item);
+        });
+        return;
+    }
     if (ULHandleRetractionTap((UIViewController *)self, item)) return;
     %orig;
 }
