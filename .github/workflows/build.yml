@@ -24,11 +24,13 @@ jobs:
           make package FINALPACKAGE=1
           ls -la packages
 
-      - name: Verify arm64e slice
+      - name: Verify arm64e slices
         run: |
-          DYLIB=.theos/obj/UnsentLogger.dylib
-          file "$DYLIB"
-          xcrun vtool -show-build -arch arm64e "$DYLIB" 2>/dev/null | head -20 || true
+          for DYLIB in .theos/obj/UnsentLogger.dylib .theos/obj/UnsentLoggerUI.dylib; do
+            echo "== $DYLIB"
+            file "$DYLIB"
+            xcrun vtool -show-build -arch arm64e "$DYLIB" 2>/dev/null | head -20 || true
+          done
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
