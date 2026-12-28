@@ -41,22 +41,32 @@ Key fields in `unsent.jsonl`:
 
 ```sh
 scp packages/com.local.unsentlogger_1.0.0_iphoneos-arm64.deb root@<device>:/tmp/
-ssh root@<device> 'dpkg -i /tmp/com.local.unsentlogger_1.0.0_iphoneos-arm64.deb && killall -9 imagent'
+ssh root@<device> 'dpkg -i /tmp/com.local.unsentlogger_1.0.0_iphoneos-arm64.deb'
 ```
 
-`imagent` is relaunched automatically by launchd. Alternatively respring the device after installing.
+Then reload `imagent` so ElleKit injects the new dylib (respring also works):
+
+```sh
+launchctl bootout user/501/com.apple.imagent
+launchctl bootstrap user/501 /System/Library/LaunchDaemons/com.apple.imagent.plist
+```
 
 Uninstall: `dpkg -r com.local.unsentlogger` (the log folder is left in place; delete it manually if desired).
 
 ## Build
 
-The project builds with Theos in the SCBuild WSL distro:
+The device's `imagent` is an **arm64e ABI v2 (ptrauth)** process. Theos on Linux bundles Apple clang 13, which only emits arm64e ABI v1; those slices either are rejected or crash on load on an A15 running iOS 16. Build on macOS with Xcode's toolchain instead.
+
+The included GitHub Actions workflow does exactly that (`macos-latest`, Theos, `ldid`, `dpkg`):
 
 ```sh
-wsl.exe -d SCBuild -- bash /mnt/e/unsentlogger/build.sh
+gh workflow run build.yml --repo 52-12/unsentlogger
+gh run download -R 52-12/unsentlogger -n unsentlogger-deb -D ci-artifact
 ```
 
-`build.sh` rsyncs the Windows source tree to `/root/build/UnsentLogger`, fixes drvfs permissions, builds `FINALPACKAGE=1`, and copies the .deb back to `packages/`.
+Alternatively on a Mac: `make package FINALPACKAGE=1`.
+
+`build.sh` is a Linux/Theos helper for quick compile checks only; do not install its arm64e output on an A15 device.
 
 ## Limits / notes
 
