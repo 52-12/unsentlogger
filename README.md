@@ -1,0 +1,66 @@
+# UnsentLogger
+
+Rootless iOS 16.x tweak that logs **retracted ("Unsent") iMessages**, including the original text and attached images/files, by hooking iMessage's own persistence layer. It does **not** use Notification Center, SpringBoard, or APNs.
+
+Built for iPhone14,5 / iOS 16.1 (20B82), but should work on iOS 16.x.
+
+## How it works
+
+The dylib is injected only into `imagent` (`com.apple.imagent`), the daemon that loads `IMDaemonCore` and owns `sms.db`.
+
+Hooks:
+
+| Process / class | Method | Why |
+|---|---|---|
+| imagent / `IMDMessageStore` | all `storeMessage:...` overloads | caches each new iMessage's text + attachment GUIDs before anything can retract it; also acts as a fallback detector if a retracted message is stored through `storeMessage` |
+| imagent / `IMDMessageStore` | `storeEditedMessage:editedPartIndex:editType:previousMessage:chat:updatedAssociatedMessageItems:` | edit/unsend persistence. `editType == 2` is unsend; `previousMessage` (or the cache) holds the original text, part index, sender, and attachment GUIDs. Logging happens before `%orig` so attachment files can be copied before the daemon removes them. |
+| imagent / `IMDAttachmentStore` | `storeAttachment:...` and `updateAttachment:...` | copies each attachment into a rolling cache while it still exists, so unsent images survive even if the daemon deletes the original first |
+
+An iMessage unsend command carries only the target GUID/part index — never the original text. That is why the tweak caches messages on arrival instead of trying to reconstruct them at retract time. Duplicate detections between the hooks are suppressed by GUID + part index.
+
+## Logs on the device
+
+`/var/mobile/Library/Logs/UnsentLogger/`
+
+- `unsent.jsonl` — one JSON object per unsent event (authoritative, for scripts/`jq`)
+- `unsent.txt` — human-readable summary of the same events
+- `attachments/<message GUID>/NNNN_<filename>` — copies of unsent images/files
+- `cache/` — rolling pre-unsend copies of recent iMessage content and attachments (24 h TTL, 512 MB cap, pruned automatically). Cached messages are **not** logged unless they are actually unsent.
+
+Key fields in `unsent.jsonl`:
+
+- `loggedAt`, `guid`, `isFromMe`, `sender`, `service`
+- `chatGUID`, `chatIdentifier`, `chatDisplayName`
+- `partIndex`, `retractedPartIndexes`, `isFullyRetracted`, `editType`, `detectedVia`
+- `text` — full original text before the unsend
+- `remainingText` — text left after the unsend (for partial/multipart unsends)
+- `attachments[]` — `transferGUID`, `filename`, `type`, `available`, `savedPath`, `relativePath`, `sizeBytes`
+- `original` / `after` — full message snapshots before and after
+
+## Install
+
+```sh
+scp packages/com.local.unsentlogger_1.0.0_iphoneos-arm64.deb root@<device>:/tmp/
+ssh root@<device> 'dpkg -i /tmp/com.local.unsentlogger_1.0.0_iphoneos-arm64.deb && killall -9 imagent'
+```
+
+`imagent` is relaunched automatically by launchd. Alternatively respring the device after installing.
+
+Uninstall: `dpkg -r com.local.unsentlogger` (the log folder is left in place; delete it manually if desired).
+
+## Build
+
+The project builds with Theos in the SCBuild WSL distro:
+
+```sh
+wsl.exe -d SCBuild -- bash /mnt/e/unsentlogger/build.sh
+```
+
+`build.sh` rsyncs the Windows source tree to `/root/build/UnsentLogger`, fixes drvfs permissions, builds `FINALPACKAGE=1`, and copies the .deb back to `packages/`.
+
+## Limits / notes
+
+- Only iMessage service items are logged; SMS/MMS/RCS are ignored.
+- If an incoming image was never downloaded to the device before it was unsent, no local file exists to copy; the event is still logged with `available:false`.
+- App/balloon messages with no text or file attachments are skipped.
+- The rolling cache temporarily stores recent non-unsent iMessages (text metadata + attachment copies) so an unsend can be reconstructed; it is local-only, pruned after 24 h / 512 MB, and is never written to `unsent.*` unless a retraction occurs.

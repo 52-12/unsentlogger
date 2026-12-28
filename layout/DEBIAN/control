@@ -1,0 +1,9 @@
+Package: com.local.unsentlogger
+Name: UnsentLogger
+Version: 1.0.0
+Architecture: iphoneos-arm64
+Description: Logs retracted (Unsent) iMessages, including attachments, by hooking IMDaemonCore in imagent.
+Maintainer: local
+Author: local
+Section: Tweaks
+Depends: mobilesubstrate
