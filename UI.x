@@ -106,6 +106,130 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
     return [exts containsObject:name.pathExtension.lowercaseString];
 }
 
+#pragma mark - Full-screen image viewer
+
+@interface ULImageViewerController : UIViewController <UIScrollViewDelegate>
+@property (nonatomic, strong) UIImage *image;
+@property (nonatomic, strong) UIScrollView *scrollView;
+@property (nonatomic, strong) UIImageView *imageView;
+@property (nonatomic, strong) UIButton *closeButton;
+- (instancetype)initWithImage:(UIImage *)image;
+@end
+
+@implementation ULImageViewerController
+
+- (instancetype)initWithImage:(UIImage *)image {
+    self = [super initWithNibName:nil bundle:nil];
+    if (self) {
+        _image = image;
+        self.modalPresentationStyle = UIModalPresentationFullScreen;
+        self.modalTransitionStyle = UIModalTransitionStyleCrossDissolve;
+    }
+    return self;
+}
+
+- (BOOL)prefersStatusBarHidden { return YES; }
+- (UIStatusBarAnimation)preferredStatusBarUpdateAnimation { return UIStatusBarAnimationFade; }
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor blackColor];
+
+    UIScrollView *sv = [[UIScrollView alloc] initWithFrame:self.view.bounds];
+    sv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    sv.backgroundColor = [UIColor blackColor];
+    sv.delegate = self;
+    sv.minimumZoomScale = 1.0;
+    sv.maximumZoomScale = 5.0;
+    sv.bouncesZoom = YES;
+    sv.showsVerticalScrollIndicator = NO;
+    sv.showsHorizontalScrollIndicator = NO;
+    if (@available(iOS 11.0, *)) {
+        sv.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    }
+    [self.view addSubview:sv];
+    self.scrollView = sv;
+
+    UIImageView *iv = [[UIImageView alloc] initWithImage:self.image];
+    iv.contentMode = UIViewContentModeScaleAspectFit;
+    iv.userInteractionEnabled = YES;
+    iv.frame = sv.bounds;
+    [sv addSubview:iv];
+    self.imageView = iv;
+
+    UITapGestureRecognizer *doubleTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(ulDoubleTap:)];
+    doubleTap.numberOfTapsRequired = 2;
+    [sv addGestureRecognizer:doubleTap];
+
+    UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+    if (@available(iOS 13.0, *)) {
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIImageSymbolWeightSemibold];
+        [btn setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:cfg] forState:UIControlStateNormal];
+    } else {
+        [btn setTitle:@"Done" forState:UIControlStateNormal];
+    }
+    btn.tintColor = [UIColor whiteColor];
+    btn.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.5];
+    btn.layer.cornerRadius = 18.0;
+    btn.accessibilityLabel = @"Close";
+    [btn addTarget:self action:@selector(ulClose) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:btn];
+    self.closeButton = btn;
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    self.scrollView.frame = self.view.bounds;
+    if (self.scrollView.zoomScale <= 1.0001) {
+        self.imageView.frame = self.scrollView.bounds;
+        self.scrollView.contentSize = self.scrollView.bounds.size;
+    }
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    CGFloat size = 36.0;
+    self.closeButton.frame = CGRectMake(self.view.bounds.size.width - safe.right - size - 14.0,
+                                        safe.top + 10.0, size, size);
+}
+
+- (UIView *)viewForZoomingInScrollView:(UIScrollView *)scrollView {
+    return self.imageView;
+}
+
+- (void)scrollViewDidZoom:(UIScrollView *)scrollView {
+    CGSize boundsSize = scrollView.bounds.size;
+    CGRect frame = self.imageView.frame;
+    if (frame.size.width < boundsSize.width) {
+        frame.origin.x = (boundsSize.width - frame.size.width) / 2.0;
+    } else {
+        frame.origin.x = 0.0;
+    }
+    if (frame.size.height < boundsSize.height) {
+        frame.origin.y = (boundsSize.height - frame.size.height) / 2.0;
+    } else {
+        frame.origin.y = 0.0;
+    }
+    self.imageView.frame = frame;
+}
+
+- (void)ulDoubleTap:(UITapGestureRecognizer *)gr {
+    UIScrollView *sv = self.scrollView;
+    if (sv.zoomScale > 1.0001) {
+        [sv setZoomScale:1.0 animated:YES];
+        return;
+    }
+    CGPoint p = [gr locationInView:self.imageView];
+    CGFloat z = 2.5;
+    CGFloat w = sv.bounds.size.width / z;
+    CGFloat h = sv.bounds.size.height / z;
+    CGRect rect = CGRectMake(p.x - w / 2.0, p.y - h / 2.0, w, h);
+    [sv zoomToRect:rect animated:YES];
+}
+
+- (void)ulClose {
+    [self.presentingViewController dismissViewControllerAnimated:YES completion:nil];
+}
+
+@end
+
 #pragma mark - Recovered-message bubble
 
 @interface ULUnsentPanelView : UIView
@@ -142,10 +266,8 @@ static UIColor *ULBubbleColor(BOOL outgoing) {
     bubble.messageKey = key;
     bubble.outgoing = outgoing;
     bubble.opaque = NO;
-    bubble.backgroundColor = ULBubbleColor(outgoing);
-    bubble.layer.cornerRadius = 18.0;
-    bubble.layer.cornerCurve = kCACornerCurveContinuous;
-    bubble.clipsToBounds = YES;
+    bubble.backgroundColor = [UIColor clearColor];
+    bubble.clipsToBounds = NO;
     [bubble buildWithEvent:event baseDir:baseDir maxWidth:w];
     return bubble;
 }
@@ -153,10 +275,10 @@ static UIColor *ULBubbleColor(BOOL outgoing) {
 - (void)buildWithEvent:(NSDictionary *)event baseDir:(NSString *)baseDir maxWidth:(CGFloat)maxWidth {
     const CGFloat hPad = 12.0;
     const CGFloat vPad = 8.0;
-    const CGFloat gap = 6.0;
+    const CGFloat gap = 3.0;
     UIColor *textColor = self.outgoing ? [UIColor whiteColor] : [UIColor labelColor];
+    UIColor *bubbleColor = ULBubbleColor(self.outgoing);
     UIFont *font = [UIFont systemFontOfSize:17.0];
-    CGFloat maxInnerW = MAX(40.0, maxWidth - hPad * 2.0);
 
     NSString *text = [event[@"text"] isKindOfClass:[NSString class]] ? event[@"text"] : @"";
     BOOL hasText = (text.length > 0);
@@ -188,54 +310,20 @@ static UIColor *ULBubbleColor(BOOL outgoing) {
         }
     }
 
-    // Width of a text bubble hugs the text (up to maxWidth), like a real iMessage bubble.
-    CGFloat textNaturalW = 0.0;
-    if (hasText) {
-        CGRect r = [text boundingRectWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)
-                                      options:NSStringDrawingUsesLineFragmentOrigin
-                                   attributes:@{NSFontAttributeName: font}
-                                      context:nil];
-        textNaturalW = ceil(r.size.width);
-    }
-
-    // Decide image display widths / heights.
-    CGFloat maxImageH = 230.0;
-    for (NSMutableDictionary *blk in blocks) {
-        if (![blk[@"kind"] isEqualToString:@"image"]) continue;
-        UIImage *img = blk[@"image"];
-        CGFloat iw = img.size.width, ih = img.size.height;
-        CGFloat displayW = maxInnerW;
-        if (!hasText) {
-            CGFloat natural = (iw > 0.0) ? iw : maxInnerW;
-            displayW = MIN(maxInnerW, MAX(120.0, natural));
-        }
-        CGFloat displayH = (iw > 0.0 && ih > 0.0) ? (displayW * ih / iw) : 140.0;
-        if (displayH > maxImageH) {
-            displayH = maxImageH;
-            if (iw > 0.0 && ih > 0.0) displayW = MIN(displayW, displayH * iw / ih);
-        }
-        blk[@"w"] = @(displayW);
-        blk[@"h"] = @(ceil(displayH));
-    }
-
-    CGFloat bubbleW = 0.0;
-    if (hasText) bubbleW = MIN(maxWidth, MAX(48.0, textNaturalW + hPad * 2.0));
-    for (NSDictionary *blk in blocks) {
-        if ([blk[@"kind"] isEqualToString:@"image"]) {
-            bubbleW = MAX(bubbleW, [blk[@"w"] doubleValue] + hPad * 2.0);
-        } else {
-            bubbleW = MAX(bubbleW, MIN(maxWidth, 220.0));
-        }
-    }
-    if (bubbleW <= 0.0) bubbleW = MIN(maxWidth, 220.0);
-    bubbleW = MIN(maxWidth, MAX(bubbleW, 48.0));
-    CGFloat innerW = MAX(30.0, bubbleW - hPad * 2.0);
-    self.panelWidth = bubbleW;
-
-    // Lay out vertically.
-    CGFloat y = vPad;
+    // Each piece (the text, every image, every note) becomes its own separate bubble,
+    // like iMessage renders a text part and attachment parts as separate balloons.
+    NSMutableArray *pieces = [NSMutableArray array]; // @{@"view": view, @"w": @(w), @"h": @(h)}
+    CGFloat contentW = 0.0;
 
     if (hasText) {
+        CGRect tr = [text boundingRectWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)
+                                       options:NSStringDrawingUsesLineFragmentOrigin
+                                    attributes:@{NSFontAttributeName: font}
+                                       context:nil];
+        CGFloat textNaturalW = ceil(tr.size.width);
+        CGFloat bw = MIN(maxWidth, MAX(48.0, textNaturalW + hPad * 2.0));
+        CGFloat innerW = MAX(30.0, bw - hPad * 2.0);
+
         UITextView *tv = [[UITextView alloc] init];
         tv.backgroundColor = [UIColor clearColor];
         tv.editable = NO;
@@ -249,56 +337,128 @@ static UIColor *ULBubbleColor(BOOL outgoing) {
         tv.dataDetectorTypes = UIDataDetectorTypeNone;
         CGSize fit = [tv sizeThatFits:CGSizeMake(innerW, CGFLOAT_MAX)];
         CGFloat h = ceil(fit.height);
-        tv.frame = CGRectMake(hPad, y, innerW, h);
-        [self addSubview:tv];
-        y += h;
-        if (blocks.count) y += gap;
+        CGFloat bh = h + vPad * 2.0;
+
+        UIView *bubble = [[UIView alloc] initWithFrame:CGRectMake(0, 0, bw, bh)];
+        bubble.backgroundColor = bubbleColor;
+        bubble.layer.cornerRadius = 18.0;
+        bubble.layer.cornerCurve = kCACornerCurveContinuous;
+        bubble.clipsToBounds = YES;
+        tv.frame = CGRectMake(hPad, vPad, innerW, h);
+        [bubble addSubview:tv];
+        [self addSubview:bubble];
+        [pieces addObject:@{@"view": bubble, @"w": @(bw), @"h": @(bh)}];
+        contentW = MAX(contentW, bw);
     }
 
-    for (NSUInteger i = 0; i < blocks.count; i++) {
-        NSDictionary *blk = blocks[i];
+    for (NSDictionary *blk in blocks) {
         if ([blk[@"kind"] isEqualToString:@"image"]) {
             UIImage *img = blk[@"image"];
-            CGFloat w = MIN(innerW, [blk[@"w"] doubleValue]);
-            CGFloat h = [blk[@"h"] doubleValue];
-            if ((!hasText) && w < innerW) {
-                // image-only bubble: keep the tight width that drove bubbleW
-                w = MAX(40.0, bubbleW - hPad * 2.0);
+            CGFloat iw = img.size.width, ih = img.size.height;
+            CGFloat w = (iw > 0.0) ? MIN(maxWidth, MAX(60.0, iw)) : maxWidth;
+            CGFloat h = (iw > 0.0 && ih > 0.0) ? (w * ih / iw) : 150.0;
+            if (h > 230.0) {
+                h = 230.0;
+                if (iw > 0.0 && ih > 0.0) w = MIN(maxWidth, h * iw / ih);
             }
+            w = MIN(maxWidth, MAX(60.0, ceil(w)));
+            h = ceil(h);
+
             UIImageView *iv = [[UIImageView alloc] initWithImage:img];
             iv.contentMode = UIViewContentModeScaleAspectFill;
             iv.clipsToBounds = YES;
-            iv.layer.cornerRadius = 12.0;
+            iv.layer.cornerRadius = 18.0;
             iv.layer.cornerCurve = kCACornerCurveContinuous;
-            iv.frame = CGRectMake(hPad, y, w, h);
+            iv.userInteractionEnabled = YES;
+            iv.isAccessibilityElement = YES;
+            iv.accessibilityTraits = UIAccessibilityTraitButton;
             iv.accessibilityLabel = [blk[@"name"] isKindOfClass:[NSString class]] ? blk[@"name"] : @"image";
+            UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(ulImageTapped:)];
+            [iv addGestureRecognizer:tap];
+            iv.frame = CGRectMake(0, 0, w, h);
             [self addSubview:iv];
-            y += h;
+            [pieces addObject:@{@"view": iv, @"w": @(w), @"h": @(h)}];
+            contentW = MAX(contentW, w);
         } else {
             UILabel *l = [[UILabel alloc] init];
             l.numberOfLines = 0;
             l.text = [blk[@"text"] isKindOfClass:[NSString class]] ? blk[@"text"] : @"";
             l.font = [UIFont italicSystemFontOfSize:13.0];
             l.textColor = self.outgoing ? [UIColor colorWithWhite:1.0 alpha:0.85] : [UIColor secondaryLabelColor];
+            CGFloat bw = MIN(maxWidth, MAX(120.0, 220.0));
+            CGFloat innerW = MAX(30.0, bw - hPad * 2.0);
             CGSize sz = [l sizeThatFits:CGSizeMake(innerW, CGFLOAT_MAX)];
             CGFloat h = ceil(sz.height);
-            l.frame = CGRectMake(hPad, y, innerW, h);
-            [self addSubview:l];
-            y += h;
+            CGFloat bh = h + vPad * 2.0;
+            UIView *bubble = [[UIView alloc] initWithFrame:CGRectMake(0, 0, bw, bh)];
+            bubble.backgroundColor = bubbleColor;
+            bubble.layer.cornerRadius = 18.0;
+            bubble.layer.cornerCurve = kCACornerCurveContinuous;
+            bubble.clipsToBounds = YES;
+            l.frame = CGRectMake(hPad, vPad, innerW, h);
+            [bubble addSubview:l];
+            [self addSubview:bubble];
+            [pieces addObject:@{@"view": bubble, @"w": @(bw), @"h": @(bh)}];
+            contentW = MAX(contentW, bw);
         }
-        if (i + 1 < blocks.count) y += gap;
     }
 
     if (!hasText && !blocks.count) {
-        UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(hPad, y, innerW, 20.0)];
+        UILabel *l = [[UILabel alloc] init];
+        l.numberOfLines = 0;
         l.text = @"(no recoverable content)";
         l.font = [UIFont italicSystemFontOfSize:13.0];
         l.textColor = self.outgoing ? [UIColor colorWithWhite:1.0 alpha:0.85] : [UIColor secondaryLabelColor];
-        [self addSubview:l];
-        y += 20.0;
+        CGFloat bw = MIN(maxWidth, 220.0);
+        CGFloat innerW = MAX(30.0, bw - hPad * 2.0);
+        CGSize sz = [l sizeThatFits:CGSizeMake(innerW, CGFLOAT_MAX)];
+        CGFloat h = ceil(sz.height);
+        CGFloat bh = h + vPad * 2.0;
+        UIView *bubble = [[UIView alloc] initWithFrame:CGRectMake(0, 0, bw, bh)];
+        bubble.backgroundColor = bubbleColor;
+        bubble.layer.cornerRadius = 18.0;
+        bubble.layer.cornerCurve = kCACornerCurveContinuous;
+        bubble.clipsToBounds = YES;
+        l.frame = CGRectMake(hPad, vPad, innerW, h);
+        [bubble addSubview:l];
+        [self addSubview:bubble];
+        [pieces addObject:@{@"view": bubble, @"w": @(bw), @"h": @(bh)}];
+        contentW = MAX(contentW, bw);
     }
 
-    self.panelHeight = ceil(y + vPad);
+    if (contentW <= 0.0) contentW = 48.0;
+    contentW = MIN(maxWidth, contentW);
+    self.panelWidth = ceil(contentW);
+
+    CGFloat y = 0.0;
+    for (NSUInteger i = 0; i < pieces.count; i++) {
+        NSDictionary *p = pieces[i];
+        UIView *v = p[@"view"];
+        CGFloat w = [p[@"w"] doubleValue];
+        CGFloat h = [p[@"h"] doubleValue];
+        CGFloat x = self.outgoing ? (contentW - w) : 0.0;
+        v.frame = CGRectMake(x, y, w, h);
+        y += h;
+        if (i + 1 < pieces.count) y += gap;
+    }
+    self.panelHeight = ceil(y);
+}
+
+- (void)ulImageTapped:(UITapGestureRecognizer *)gr {
+    UIView *v = gr.view;
+    UIImage *img = [v isKindOfClass:[UIImageView class]] ? ((UIImageView *)v).image : nil;
+    if (!img) return;
+    UIWindow *win = self.window;
+    if (!win) {
+        for (UIWindow *w in UIApplication.sharedApplication.windows) {
+            if (w.isKeyWindow) { win = w; break; }
+        }
+    }
+    UIViewController *vc = win.rootViewController;
+    while (vc.presentedViewController) vc = vc.presentedViewController;
+    if (!vc) return;
+    ULImageViewerController *viewer = [[ULImageViewerController alloc] initWithImage:img];
+    [vc presentViewController:viewer animated:YES completion:nil];
 }
 
 @end
