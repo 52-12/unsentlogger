@@ -256,6 +256,52 @@ static UIColor *ULBubbleColor(BOOL outgoing) {
     }];
 }
 
+static const CGFloat ULBalloonTailWidth = 5.0;
+
+// Outline of an iMessage-style balloon: rounded body plus a small tail on the
+// bottom corner (left for incoming, right for outgoing). The bounds include
+// ULBalloonTailWidth of transparent space on the tail side for the protrusion.
+static UIBezierPath *ULBalloonPath(CGRect bounds, BOOL outgoing, BOOL withTail) {
+    const CGFloat R = 18.0;
+    const CGFloat T = ULBalloonTailWidth;
+    CGFloat W = bounds.size.width, H = bounds.size.height;
+    CGFloat L = outgoing ? 0.0 : T;
+    CGFloat Rr = outgoing ? (W - T) : W;
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    [p moveToPoint:CGPointMake(L + R, 0.0)];
+    [p addLineToPoint:CGPointMake(Rr - R, 0.0)];
+    [p addArcWithCenter:CGPointMake(Rr - R, R) radius:R startAngle:-M_PI_2 endAngle:0.0 clockwise:YES];
+    if (outgoing && withTail) {
+        [p addLineToPoint:CGPointMake(Rr, H - 11.0)];
+        [p addCurveToPoint:CGPointMake(W, H - 1.5) controlPoint1:CGPointMake(Rr, H - 4.0) controlPoint2:CGPointMake(Rr + 2.5, H - 1.5)];
+        [p addCurveToPoint:CGPointMake(Rr - 26.0, H) controlPoint1:CGPointMake(Rr + 1.0, H) controlPoint2:CGPointMake(Rr - 10.0, H)];
+    } else {
+        [p addLineToPoint:CGPointMake(Rr, H - R)];
+        [p addArcWithCenter:CGPointMake(Rr - R, H - R) radius:R startAngle:0.0 endAngle:M_PI_2 clockwise:YES];
+    }
+    if (!outgoing && withTail) {
+        [p addLineToPoint:CGPointMake(L + 26.0, H)];
+        [p addCurveToPoint:CGPointMake(0.0, H - 1.5) controlPoint1:CGPointMake(L + 10.0, H) controlPoint2:CGPointMake(L - 1.0, H)];
+        [p addCurveToPoint:CGPointMake(L, H - 11.0) controlPoint1:CGPointMake(L - 2.5, H - 1.5) controlPoint2:CGPointMake(L, H - 4.0)];
+        [p addLineToPoint:CGPointMake(L, R)];
+    } else {
+        [p addLineToPoint:CGPointMake(L + R, H)];
+        [p addArcWithCenter:CGPointMake(L + R, H - R) radius:R startAngle:M_PI_2 endAngle:M_PI clockwise:YES];
+        [p addLineToPoint:CGPointMake(L, R)];
+    }
+    [p addArcWithCenter:CGPointMake(L + R, R) radius:R startAngle:M_PI endAngle:3.0 * M_PI_2 clockwise:YES];
+    [p closePath];
+    return p;
+}
+
+static void ULAddBalloonBackground(UIView *view, UIColor *color, BOOL outgoing, BOOL withTail) {
+    CAShapeLayer *layer = [CAShapeLayer layer];
+    layer.frame = view.bounds;
+    layer.path = ULBalloonPath(view.bounds, outgoing, withTail).CGPath;
+    layer.fillColor = color.CGColor;
+    [view.layer insertSublayer:layer atIndex:0];
+}
+
 + (instancetype)bubbleWithEvent:(NSDictionary *)event
                         baseDir:(NSString *)baseDir
                        maxWidth:(CGFloat)maxWidth
@@ -275,10 +321,14 @@ static UIColor *ULBubbleColor(BOOL outgoing) {
 - (void)buildWithEvent:(NSDictionary *)event baseDir:(NSString *)baseDir maxWidth:(CGFloat)maxWidth {
     const CGFloat hPad = 12.0;
     const CGFloat vPad = 8.0;
-    const CGFloat gap = 3.0;
+    const CGFloat gap = 2.0;              // native spacing between consecutive bubbles
+    const CGFloat T = ULBalloonTailWidth; // reserved tail protrusion
     UIColor *textColor = self.outgoing ? [UIColor whiteColor] : [UIColor labelColor];
     UIColor *bubbleColor = ULBubbleColor(self.outgoing);
     UIFont *font = [UIFont systemFontOfSize:17.0];
+    if (@available(iOS 11.0, *)) {
+        font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledFontForFont:font];
+    }
 
     NSString *text = [event[@"text"] isKindOfClass:[NSString class]] ? event[@"text"] : @"";
     BOOL hasText = (text.length > 0);
@@ -310,10 +360,10 @@ static UIColor *ULBubbleColor(BOOL outgoing) {
         }
     }
 
-    // Each piece (the text, every image, every note) becomes its own separate bubble,
-    // like iMessage renders a text part and attachment parts as separate balloons.
-    NSMutableArray *pieces = [NSMutableArray array]; // @{@"view": view, @"w": @(w), @"h": @(h)}
-    CGFloat contentW = 0.0;
+    // Each piece (text, every image, every note) is its own separate balloon, as in
+    // iMessage. The last balloon in the stack carries the tail.
+    NSMutableArray *pieces = [NSMutableArray array]; // @{@"view":view, @"bodyW":@, @"bodyH":@, @"colored":@(BOOL)}
+    CGFloat maxBodyW = 0.0;
 
     if (hasText) {
         CGRect tr = [text boundingRectWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)
@@ -321,8 +371,8 @@ static UIColor *ULBubbleColor(BOOL outgoing) {
                                     attributes:@{NSFontAttributeName: font}
                                        context:nil];
         CGFloat textNaturalW = ceil(tr.size.width);
-        CGFloat bw = MIN(maxWidth, MAX(48.0, textNaturalW + hPad * 2.0));
-        CGFloat innerW = MAX(30.0, bw - hPad * 2.0);
+        CGFloat bodyW = MIN(maxWidth, MAX(48.0, textNaturalW + hPad * 2.0));
+        CGFloat innerW = MAX(30.0, bodyW - hPad * 2.0);
 
         UITextView *tv = [[UITextView alloc] init];
         tv.backgroundColor = [UIColor clearColor];
@@ -334,36 +384,41 @@ static UIColor *ULBubbleColor(BOOL outgoing) {
         tv.font = font;
         tv.textColor = textColor;
         tv.text = text;
-        tv.dataDetectorTypes = UIDataDetectorTypeNone;
+        tv.dataDetectorTypes = UIDataDetectorTypeLink;
+        UIColor *linkColor = self.outgoing ? [UIColor whiteColor] : [UIColor systemBlueColor];
+        tv.linkTextAttributes = @{ NSForegroundColorAttributeName: linkColor,
+                                   NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle) };
+        tv.tintColor = linkColor;
         CGSize fit = [tv sizeThatFits:CGSizeMake(innerW, CGFLOAT_MAX)];
         CGFloat h = ceil(fit.height);
-        CGFloat bh = h + vPad * 2.0;
+        CGFloat bodyH = h + vPad * 2.0;
+        CGFloat outerW = bodyW + T;
+        CGFloat bodyX = self.outgoing ? 0.0 : T;
 
-        UIView *bubble = [[UIView alloc] initWithFrame:CGRectMake(0, 0, bw, bh)];
-        bubble.backgroundColor = bubbleColor;
-        bubble.layer.cornerRadius = 18.0;
-        bubble.layer.cornerCurve = kCACornerCurveContinuous;
-        bubble.clipsToBounds = YES;
-        tv.frame = CGRectMake(hPad, vPad, innerW, h);
+        UIView *bubble = [[UIView alloc] initWithFrame:CGRectMake(0, 0, outerW, bodyH)];
+        bubble.backgroundColor = [UIColor clearColor];
+        tv.frame = CGRectMake(bodyX + hPad, vPad, innerW, h);
         [bubble addSubview:tv];
         [self addSubview:bubble];
-        [pieces addObject:@{@"view": bubble, @"w": @(bw), @"h": @(bh)}];
-        contentW = MAX(contentW, bw);
+        [pieces addObject:@{@"view": bubble, @"bodyW": @(bodyW), @"bodyH": @(bodyH), @"colored": @YES}];
+        maxBodyW = MAX(maxBodyW, bodyW);
     }
 
     for (NSDictionary *blk in blocks) {
         if ([blk[@"kind"] isEqualToString:@"image"]) {
             UIImage *img = blk[@"image"];
             CGFloat iw = img.size.width, ih = img.size.height;
-            CGFloat w = (iw > 0.0) ? MIN(maxWidth, MAX(60.0, iw)) : maxWidth;
-            CGFloat h = (iw > 0.0 && ih > 0.0) ? (w * ih / iw) : 150.0;
-            if (h > 230.0) {
-                h = 230.0;
-                if (iw > 0.0 && ih > 0.0) w = MIN(maxWidth, h * iw / ih);
+            CGFloat bodyW = (iw > 0.0) ? MIN(maxWidth, MAX(60.0, iw)) : maxWidth;
+            CGFloat bodyH = (iw > 0.0 && ih > 0.0) ? (bodyW * ih / iw) : 150.0;
+            if (bodyH > 230.0) {
+                bodyH = 230.0;
+                if (iw > 0.0 && ih > 0.0) bodyW = MIN(maxWidth, bodyH * iw / ih);
             }
-            w = MIN(maxWidth, MAX(60.0, ceil(w)));
-            h = ceil(h);
+            bodyW = MIN(maxWidth, MAX(60.0, ceil(bodyW)));
+            bodyH = ceil(bodyH);
 
+            UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, bodyW + T, bodyH)];
+            wrap.backgroundColor = [UIColor clearColor];
             UIImageView *iv = [[UIImageView alloc] initWithImage:img];
             iv.contentMode = UIViewContentModeScaleAspectFill;
             iv.clipsToBounds = YES;
@@ -375,31 +430,32 @@ static UIColor *ULBubbleColor(BOOL outgoing) {
             iv.accessibilityLabel = [blk[@"name"] isKindOfClass:[NSString class]] ? blk[@"name"] : @"image";
             UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(ulImageTapped:)];
             [iv addGestureRecognizer:tap];
-            iv.frame = CGRectMake(0, 0, w, h);
-            [self addSubview:iv];
-            [pieces addObject:@{@"view": iv, @"w": @(w), @"h": @(h)}];
-            contentW = MAX(contentW, w);
+            CGFloat bodyX = self.outgoing ? 0.0 : T;
+            iv.frame = CGRectMake(bodyX, 0, bodyW, bodyH);
+            [wrap addSubview:iv];
+            [self addSubview:wrap];
+            [pieces addObject:@{@"view": wrap, @"bodyW": @(bodyW), @"bodyH": @(bodyH), @"colored": @NO}];
+            maxBodyW = MAX(maxBodyW, bodyW);
         } else {
             UILabel *l = [[UILabel alloc] init];
             l.numberOfLines = 0;
             l.text = [blk[@"text"] isKindOfClass:[NSString class]] ? blk[@"text"] : @"";
             l.font = [UIFont italicSystemFontOfSize:13.0];
             l.textColor = self.outgoing ? [UIColor colorWithWhite:1.0 alpha:0.85] : [UIColor secondaryLabelColor];
-            CGFloat bw = MIN(maxWidth, MAX(120.0, 220.0));
-            CGFloat innerW = MAX(30.0, bw - hPad * 2.0);
+            CGFloat bodyW = MIN(maxWidth, 220.0);
+            CGFloat innerW = MAX(30.0, bodyW - hPad * 2.0);
             CGSize sz = [l sizeThatFits:CGSizeMake(innerW, CGFLOAT_MAX)];
             CGFloat h = ceil(sz.height);
-            CGFloat bh = h + vPad * 2.0;
-            UIView *bubble = [[UIView alloc] initWithFrame:CGRectMake(0, 0, bw, bh)];
-            bubble.backgroundColor = bubbleColor;
-            bubble.layer.cornerRadius = 18.0;
-            bubble.layer.cornerCurve = kCACornerCurveContinuous;
-            bubble.clipsToBounds = YES;
-            l.frame = CGRectMake(hPad, vPad, innerW, h);
+            CGFloat bodyH = h + vPad * 2.0;
+            CGFloat outerW = bodyW + T;
+            CGFloat bodyX = self.outgoing ? 0.0 : T;
+            UIView *bubble = [[UIView alloc] initWithFrame:CGRectMake(0, 0, outerW, bodyH)];
+            bubble.backgroundColor = [UIColor clearColor];
+            l.frame = CGRectMake(bodyX + hPad, vPad, innerW, h);
             [bubble addSubview:l];
             [self addSubview:bubble];
-            [pieces addObject:@{@"view": bubble, @"w": @(bw), @"h": @(bh)}];
-            contentW = MAX(contentW, bw);
+            [pieces addObject:@{@"view": bubble, @"bodyW": @(bodyW), @"bodyH": @(bodyH), @"colored": @YES}];
+            maxBodyW = MAX(maxBodyW, bodyW);
         }
     }
 
@@ -409,36 +465,41 @@ static UIColor *ULBubbleColor(BOOL outgoing) {
         l.text = @"(no recoverable content)";
         l.font = [UIFont italicSystemFontOfSize:13.0];
         l.textColor = self.outgoing ? [UIColor colorWithWhite:1.0 alpha:0.85] : [UIColor secondaryLabelColor];
-        CGFloat bw = MIN(maxWidth, 220.0);
-        CGFloat innerW = MAX(30.0, bw - hPad * 2.0);
+        CGFloat bodyW = MIN(maxWidth, 220.0);
+        CGFloat innerW = MAX(30.0, bodyW - hPad * 2.0);
         CGSize sz = [l sizeThatFits:CGSizeMake(innerW, CGFLOAT_MAX)];
         CGFloat h = ceil(sz.height);
-        CGFloat bh = h + vPad * 2.0;
-        UIView *bubble = [[UIView alloc] initWithFrame:CGRectMake(0, 0, bw, bh)];
-        bubble.backgroundColor = bubbleColor;
-        bubble.layer.cornerRadius = 18.0;
-        bubble.layer.cornerCurve = kCACornerCurveContinuous;
-        bubble.clipsToBounds = YES;
-        l.frame = CGRectMake(hPad, vPad, innerW, h);
+        CGFloat bodyH = h + vPad * 2.0;
+        CGFloat outerW = bodyW + T;
+        CGFloat bodyX = self.outgoing ? 0.0 : T;
+        UIView *bubble = [[UIView alloc] initWithFrame:CGRectMake(0, 0, outerW, bodyH)];
+        bubble.backgroundColor = [UIColor clearColor];
+        l.frame = CGRectMake(bodyX + hPad, vPad, innerW, h);
         [bubble addSubview:l];
         [self addSubview:bubble];
-        [pieces addObject:@{@"view": bubble, @"w": @(bw), @"h": @(bh)}];
-        contentW = MAX(contentW, bw);
+        [pieces addObject:@{@"view": bubble, @"bodyW": @(bodyW), @"bodyH": @(bodyH), @"colored": @YES}];
+        maxBodyW = MAX(maxBodyW, bodyW);
     }
 
-    if (contentW <= 0.0) contentW = 48.0;
-    contentW = MIN(maxWidth, contentW);
-    self.panelWidth = ceil(contentW);
+    if (maxBodyW <= 0.0) maxBodyW = 48.0;
+    maxBodyW = MIN(maxWidth, maxBodyW);
+    self.panelWidth = ceil(maxBodyW + T);
 
     CGFloat y = 0.0;
     for (NSUInteger i = 0; i < pieces.count; i++) {
         NSDictionary *p = pieces[i];
         UIView *v = p[@"view"];
-        CGFloat w = [p[@"w"] doubleValue];
-        CGFloat h = [p[@"h"] doubleValue];
-        CGFloat x = self.outgoing ? (contentW - w) : 0.0;
-        v.frame = CGRectMake(x, y, w, h);
-        y += h;
+        CGFloat bodyW = [p[@"bodyW"] doubleValue];
+        CGFloat bodyH = [p[@"bodyH"] doubleValue];
+        BOOL colored = [p[@"colored"] boolValue];
+        BOOL withTail = (i + 1 == pieces.count);
+        CGFloat outerW = bodyW + T;
+        CGFloat x = self.outgoing ? (maxBodyW - bodyW) : 0.0;
+        v.frame = CGRectMake(x, y, outerW, bodyH);
+        if (colored || withTail) {
+            ULAddBalloonBackground(v, bubbleColor, self.outgoing, withTail);
+        }
+        y += bodyH;
         if (i + 1 < pieces.count) y += gap;
     }
     self.panelHeight = ceil(y);
@@ -560,7 +621,10 @@ static void ULEnsureExpandedVisible(UIViewController *vc) {
     [cv setContentOffset:CGPointMake(off.x, newY) animated:YES];
 }
 
+static BOOL ULCollapsing = NO;
+
 static void ULCollapseExpanded(UIViewController *vc, BOOL reloadLayout) {
+    ULCollapsing = NO;
     if (ULExpandedPanel) [ULExpandedPanel removeFromSuperview];
     ULExpandedPanel = nil;
     ULExpandedKey = nil;
@@ -571,6 +635,23 @@ static void ULCollapseExpanded(UIViewController *vc, BOOL reloadLayout) {
     ULExpandedStampCenterY = -1.0;
     if (vc && ULExpandedVC == vc) ULExpandedVC = nil;
     if (reloadLayout && vc) ULReloadTranscriptLayout(vc);
+}
+
+static void ULCollapseExpandedAnimated(UIViewController *vc) {
+    ULUnsentPanelView *panel = ULExpandedPanel;
+    if (!vc || !panel || ULCollapsing) {
+        if (!ULCollapsing) ULCollapseExpanded(vc, YES);
+        return;
+    }
+    ULCollapsing = YES;
+    panel.userInteractionEnabled = NO;
+    [UIView animateWithDuration:0.18 delay:0.0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+        panel.alpha = 0.0;
+        panel.transform = CGAffineTransformMakeTranslation(0, -6.0);
+    } completion:^(__unused BOOL finished) {
+        ULCollapsing = NO;
+        if (ULExpandedPanel == panel) ULCollapseExpanded(vc, YES);
+    }];
 }
 
 static void ULResetStampCell(UIView *cell) {
@@ -675,7 +756,7 @@ static BOOL ULHandleRetractionTap(UIViewController *vc, id item) {
 
         NSString *key = [NSString stringWithFormat:@"%@|%lld", guid, partIndex];
         if (ULExpandedKey.length && [ULExpandedKey isEqualToString:key]) {
-            ULCollapseExpanded(vc, YES);
+            if (!ULCollapsing) ULCollapseExpandedAnimated(vc);
             return YES;
         }
 
@@ -728,6 +809,12 @@ static BOOL ULHandleRetractionTap(UIViewController *vc, id item) {
 
         ULReloadTranscriptLayout(vc);
         ULEnsureExpandedVisible(vc);
+        panel.alpha = 0.0;
+        panel.transform = CGAffineTransformMakeTranslation(0, -6.0);
+        [UIView animateWithDuration:0.22 delay:0.0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState animations:^{
+            panel.alpha = 1.0;
+            panel.transform = CGAffineTransformIdentity;
+        } completion:nil];
         return YES;
     } @catch (__unused NSException *e) {
         return NO;
