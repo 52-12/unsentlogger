@@ -8,11 +8,13 @@
 // It does NOT touch Notification Center / SpringBoard / APNs.
 
 #import <UIKit/UIKit.h>
+#import <QuickLook/QuickLook.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <math.h>
 
 static NSString * const ULBaseDir = @"/var/mobile/Library/SMS/UnsentLogger";
+static char ULImagePathKey;
 
 #pragma mark - Runtime helpers
 
@@ -105,6 +107,26 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
     });
     return [exts containsObject:name.pathExtension.lowercaseString];
 }
+
+#pragma mark - Native Quick Look image viewer
+
+static id ULActiveQuickLookSource = nil;
+
+@interface ULQuickLookSource : NSObject <QLPreviewControllerDataSource, QLPreviewControllerDelegate>
+@property (nonatomic, strong) NSURL *url;
+@end
+
+@implementation ULQuickLookSource
+- (NSInteger)numberOfPreviewItemsInPreviewController:(QLPreviewController *)controller {
+    return self.url ? 1 : 0;
+}
+- (id<QLPreviewItem>)previewController:(QLPreviewController *)controller previewItemAtIndex:(NSInteger)index {
+    return self.url;
+}
+- (void)previewControllerDidDismiss:(QLPreviewController *)controller {
+    ULActiveQuickLookSource = nil;
+}
+@end
 
 #pragma mark - Full-screen image viewer
 
@@ -352,7 +374,7 @@ static void ULAddBalloonBackground(UIView *view, UIColor *color, BOOL outgoing, 
             img = [UIImage imageWithContentsOfFile:path];
         }
         if (img) {
-            [blocks addObject:[@{@"kind": @"image", @"image": img, @"name": name} mutableCopy]];
+            [blocks addObject:[@{@"kind": @"image", @"image": img, @"name": name, @"path": (path ?: @"")} mutableCopy]];
         } else if (available) {
             [blocks addObject:@{@"kind": @"note", @"text": [NSString stringWithFormat:@"Attachment: %@", name]}];
         } else {
@@ -432,6 +454,9 @@ static void ULAddBalloonBackground(UIView *view, UIColor *color, BOOL outgoing, 
             [iv addGestureRecognizer:tap];
             CGFloat bodyX = self.outgoing ? 0.0 : T;
             iv.frame = CGRectMake(bodyX, 0, bodyW, bodyH);
+            if ([blk[@"path"] isKindOfClass:[NSString class]] && [(NSString *)blk[@"path"] length]) {
+                objc_setAssociatedObject(iv, &ULImagePathKey, blk[@"path"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
             [wrap addSubview:iv];
             [self addSubview:wrap];
             [pieces addObject:@{@"view": wrap, @"bodyW": @(bodyW), @"bodyH": @(bodyH), @"colored": @NO}];
@@ -518,6 +543,23 @@ static void ULAddBalloonBackground(UIView *view, UIColor *color, BOOL outgoing, 
     UIViewController *vc = win.rootViewController;
     while (vc.presentedViewController) vc = vc.presentedViewController;
     if (!vc) return;
+
+    // Prefer the native iOS Quick Look preview, with the original saved image file.
+    NSString *path = objc_getAssociatedObject(v, &ULImagePathKey);
+    if ([path isKindOfClass:[NSString class]] && path.length &&
+        [[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        QLPreviewController *ql = [[QLPreviewController alloc] init];
+        ULQuickLookSource *src = [[ULQuickLookSource alloc] init];
+        src.url = [NSURL fileURLWithPath:path];
+        ql.dataSource = src;
+        ql.delegate = src;
+        ql.modalPresentationStyle = UIModalPresentationFullScreen;
+        ULActiveQuickLookSource = src;
+        [vc presentViewController:ql animated:YES completion:nil];
+        return;
+    }
+
+    // Fallback: in-tweak full-screen viewer if the attachment file is unavailable.
     ULImageViewerController *viewer = [[ULImageViewerController alloc] initWithImage:img];
     [vc presentViewController:viewer animated:YES completion:nil];
 }

@@ -12,7 +12,7 @@ UnsentLogger_FRAMEWORKS = Foundation
 UnsentLogger_CFLAGS = -fobjc-arc -O2 -Wall -Wno-unused-function -Wno-unused-parameter -Wno-deprecated-declarations
 
 UnsentLoggerUI_FILES = UI.x
-UnsentLoggerUI_FRAMEWORKS = UIKit Foundation
+UnsentLoggerUI_FRAMEWORKS = UIKit Foundation QuickLook
 UnsentLoggerUI_CFLAGS = -fobjc-arc -O2 -Wall -Wno-unused-function -Wno-unused-parameter -Wno-deprecated-declarations
 
 include $(THEOS_MAKE_PATH)/tweak.mk
