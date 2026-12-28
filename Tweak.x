@@ -7,7 +7,7 @@
 #import <objc/message.h>
 #import <notify.h>
 
-static NSString * const ULBaseDir = @"/var/mobile/Library/Logs/UnsentLogger";
+static NSString * const ULBaseDir = @"/var/mobile/Library/SMS/UnsentLogger";
 static const NSTimeInterval ULCacheTTL = 24.0 * 60.0 * 60.0;
 static const unsigned long long ULCacheMaxBytes = 512ULL * 1024ULL * 1024ULL;
 static const NSUInteger ULPruneEveryNStores = 20;

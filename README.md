@@ -20,7 +20,7 @@ An iMessage unsend command carries only the target GUID/part index — never the
 
 ## Logs on the device
 
-`/var/mobile/Library/Logs/UnsentLogger/`
+`/var/mobile/Library/SMS/UnsentLogger/`
 
 - `unsent.jsonl` — one JSON object per unsent event (authoritative, for scripts/`jq`)
 - `unsent.txt` — human-readable summary of the same events
