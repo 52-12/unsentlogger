@@ -31,13 +31,14 @@ An iMessage unsend command carries only the target GUID/part index — never the
 | `CKChatItem` | `-size` | adds the bubble's height to the expanded retraction item only (class-guarded, keyed by message GUID + part index), so the transcript makes room for it. |
 | `CKTranscriptStampCell` | `-configureForChatItem:context:` / `-layoutSubviews` / `-prepareForReuse` | hosts the recovered bubble under the stamp text, moves the stamp text into the top band, and cleans up on cell reuse. |
 
-The recovered message is rendered like an iMessage bubble from the sender, with no header, date or close button:
+The recovered message is rendered like native iMessage balloons from the sender, with no header, date or close button:
 
-- incoming ("<Name> unsent a message") — gray bubble, left-aligned (`#2B2B2E` in dark mode, `#E9E9EB` in light mode)
-- outgoing ("You unsent a message") — blue (`systemBlue`) bubble, right-aligned, white text
-- width hugs the text up to the available width (max 320 pt), 17 pt text, 18 pt corner radius
-- attached images render inside the bubble (capped at 230 pt tall); unavailable attachments are listed as a note
-- expanding auto-scrolls the bubble into view if it would fall below the visible transcript area
+- incoming ("<Name> unsent a message") — gray balloons, left-aligned (`#2B2B2E` in dark mode, `#E9E9EB` in light mode)
+- outgoing ("You unsent a message") — blue (`systemBlue`) balloons, right-aligned, white text
+- the text and every attachment are **separate balloons** stacked 2 pt apart (like iMessage multipart messages), with an iMessage-style tail on the last balloon
+- balloon width hugs the content up to the available width (max 320 pt); text scales with Dynamic Type; links are detected, underlined and open in Safari
+- images render as their own rounded balloon (capped at 230 pt tall) and tapping one opens a full-screen black viewer with pinch/double-tap zoom and an ✕ button; unavailable attachments are listed as a note balloon
+- expanding auto-scrolls the balloons into view and animates them in; tapping the stamp again animates them out
 
 ## Logs on the device
 
