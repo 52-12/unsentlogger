@@ -106,99 +106,65 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
     return [exts containsObject:name.pathExtension.lowercaseString];
 }
 
-#pragma mark - Recovered-message card
+#pragma mark - Recovered-message bubble
 
 @interface ULUnsentPanelView : UIView
 @property (nonatomic, copy) NSString *messageKey;
-@property (nonatomic, copy) void (^onClose)(void);
+@property (nonatomic, assign) BOOL outgoing;
 @property (nonatomic, assign) CGFloat panelHeight;
-+ (instancetype)panelWithEvent:(NSDictionary *)event
-                       baseDir:(NSString *)baseDir
-                         width:(CGFloat)width
-                    messageKey:(NSString *)key;
+@property (nonatomic, assign) CGFloat panelWidth;
++ (instancetype)bubbleWithEvent:(NSDictionary *)event
+                        baseDir:(NSString *)baseDir
+                       maxWidth:(CGFloat)maxWidth
+                       outgoing:(BOOL)outgoing
+                     messageKey:(NSString *)key;
 @end
 
 @implementation ULUnsentPanelView
 
-+ (instancetype)panelWithEvent:(NSDictionary *)event
-                       baseDir:(NSString *)baseDir
-                         width:(CGFloat)width
-                    messageKey:(NSString *)key {
-    ULUnsentPanelView *panel = [[ULUnsentPanelView alloc] initWithFrame:CGRectMake(0, 0, width, 10)];
-    panel.messageKey = key;
-    panel.opaque = NO;
-    panel.backgroundColor = [UIColor secondarySystemBackgroundColor];
-    panel.layer.cornerRadius = 16.0;
-    panel.layer.cornerCurve = kCACornerCurveContinuous;
-    panel.layer.borderWidth = 0.5;
-    panel.layer.borderColor = [UIColor separatorColor].CGColor;
-    panel.clipsToBounds = YES;
-    [panel buildWithEvent:event baseDir:baseDir];
-    return panel;
+static UIColor *ULBubbleColor(BOOL outgoing) {
+    if (outgoing) return [UIColor systemBlueColor];
+    return [UIColor colorWithDynamicProvider:^UIColor *(__unused UITraitCollection *tc) {
+        if (tc.userInterfaceStyle == UIUserInterfaceStyleDark) {
+            return [UIColor colorWithRed:0.169 green:0.169 blue:0.180 alpha:1.0]; // #2B2B2E
+        }
+        return [UIColor colorWithRed:0.914 green:0.914 blue:0.922 alpha:1.0]; // #E9E9EB
+    }];
 }
 
-- (void)buildWithEvent:(NSDictionary *)event baseDir:(NSString *)baseDir {
-    const CGFloat pad = 14.0;
-    const CGFloat spacing = 10.0;
-    CGFloat width = self.bounds.size.width;
-    CGFloat contentW = MAX(40.0, width - pad * 2.0);
++ (instancetype)bubbleWithEvent:(NSDictionary *)event
+                        baseDir:(NSString *)baseDir
+                       maxWidth:(CGFloat)maxWidth
+                       outgoing:(BOOL)outgoing
+                     messageKey:(NSString *)key {
+    CGFloat w = MAX(60.0, maxWidth);
+    ULUnsentPanelView *bubble = [[ULUnsentPanelView alloc] initWithFrame:CGRectMake(0, 0, w, 10)];
+    bubble.messageKey = key;
+    bubble.outgoing = outgoing;
+    bubble.opaque = NO;
+    bubble.backgroundColor = ULBubbleColor(outgoing);
+    bubble.layer.cornerRadius = 18.0;
+    bubble.layer.cornerCurve = kCACornerCurveContinuous;
+    bubble.clipsToBounds = YES;
+    [bubble buildWithEvent:event baseDir:baseDir maxWidth:w];
+    return bubble;
+}
 
-    self.backgroundColor = [UIColor secondarySystemBackgroundColor];
-
-    // Header.
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(pad, 12.0, contentW - 32.0, 16.0)];
-    title.text = @"Original message";
-    title.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightSemibold];
-    title.textColor = [UIColor secondaryLabelColor];
-    [self addSubview:title];
-
-    UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
-    UIImage *xmark = [UIImage systemImageNamed:@"xmark"
-                             withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:12.0 weight:UIImageSymbolWeightSemibold]];
-    [close setImage:xmark forState:UIControlStateNormal];
-    close.tintColor = [UIColor secondaryLabelColor];
-    close.frame = CGRectMake(width - pad - 26.0, 7.0, 28.0, 28.0);
-    close.accessibilityLabel = @"Close";
-    [close addTarget:self action:@selector(handleClose) forControlEvents:UIControlEventTouchUpInside];
-    [self addSubview:close];
-
-    CGFloat y = 12.0 + 18.0;
-    NSString *dateText = ULUnsentDateText(event);
-    if (dateText.length) {
-        UILabel *date = [[UILabel alloc] initWithFrame:CGRectMake(pad, y, contentW, 14.0)];
-        date.text = [NSString stringWithFormat:@"Unsent %@", dateText];
-        date.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightRegular];
-        date.textColor = [UIColor tertiaryLabelColor];
-        [self addSubview:date];
-        y += 17.0;
-    }
-
-    CGFloat cy = y + 1.0;
-    BOOL hasBlock = NO;
+- (void)buildWithEvent:(NSDictionary *)event baseDir:(NSString *)baseDir maxWidth:(CGFloat)maxWidth {
+    const CGFloat hPad = 12.0;
+    const CGFloat vPad = 8.0;
+    const CGFloat gap = 6.0;
+    UIColor *textColor = self.outgoing ? [UIColor whiteColor] : [UIColor labelColor];
+    UIFont *font = [UIFont systemFontOfSize:17.0];
+    CGFloat maxInnerW = MAX(40.0, maxWidth - hPad * 2.0);
 
     NSString *text = [event[@"text"] isKindOfClass:[NSString class]] ? event[@"text"] : @"";
-    if (text.length) {
-        UITextView *tv = [[UITextView alloc] init];
-        tv.backgroundColor = [UIColor clearColor];
-        tv.editable = NO;
-        tv.selectable = YES;
-        tv.scrollEnabled = NO;
-        tv.textContainerInset = UIEdgeInsetsZero;
-        tv.textContainer.lineFragmentPadding = 0.0;
-        tv.font = [UIFont systemFontOfSize:16.0];
-        tv.textColor = [UIColor labelColor];
-        tv.text = text;
-        tv.dataDetectorTypes = UIDataDetectorTypeNone;
-        CGSize fit = [tv sizeThatFits:CGSizeMake(contentW, CGFLOAT_MAX)];
-        CGFloat h = ceil(fit.height);
-        tv.frame = CGRectMake(pad, cy, contentW, h);
-        [self addSubview:tv];
-        cy += h + spacing;
-        hasBlock = YES;
-    }
+    BOOL hasText = (text.length > 0);
 
-    NSArray *atts = [event[@"attachments"] isKindOfClass:[NSArray class]] ? event[@"attachments"] : @[];
+    // Collect attachment blocks first (images and unavailable/notes).
+    NSMutableArray *blocks = [NSMutableArray array]; // @{@"kind": @"image"/@"note", ...}
     NSFileManager *fm = [NSFileManager defaultManager];
+    NSArray *atts = [event[@"attachments"] isKindOfClass:[NSArray class]] ? event[@"attachments"] : @[];
     for (id value in atts) {
         if (![value isKindOfClass:[NSDictionary class]]) continue;
         NSDictionary *a = (NSDictionary *)value;
@@ -209,61 +175,130 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
         NSString *path = nil;
         if (available && rel.length && baseDir.length) path = [baseDir stringByAppendingPathComponent:rel];
         if ((!path.length || ![fm fileExistsAtPath:path]) && available && abs.length) path = abs;
-
         UIImage *img = nil;
         if (available && path.length && ULIsImageAttachment(a)) {
             img = [UIImage imageWithContentsOfFile:path];
         }
         if (img) {
-            CGFloat iw = img.size.width, ih = img.size.height;
-            CGFloat h = (iw > 0 && ih > 0) ? (contentW * ih / iw) : 140.0;
-            h = ceil(MIN(MAX(h, 60.0), 230.0));
-            UIImageView *iv = [[UIImageView alloc] initWithImage:img];
-            iv.contentMode = UIViewContentModeScaleAspectFit;
-            iv.clipsToBounds = YES;
-            iv.layer.cornerRadius = 12.0;
-            iv.layer.cornerCurve = kCACornerCurveContinuous;
-            iv.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.12];
-            iv.frame = CGRectMake(pad, cy, contentW, h);
-            iv.accessibilityLabel = name;
-            [self addSubview:iv];
-            cy += h + spacing;
-            hasBlock = YES;
+            [blocks addObject:[@{@"kind": @"image", @"image": img, @"name": name} mutableCopy]];
+        } else if (available) {
+            [blocks addObject:@{@"kind": @"note", @"text": [NSString stringWithFormat:@"Attachment: %@", name]}];
         } else {
-            UILabel *l = [[UILabel alloc] init];
-            l.numberOfLines = 0;
-            if (available) {
-                l.text = [NSString stringWithFormat:@"Attachment: %@", name];
-                l.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular];
-            } else {
-                l.text = [NSString stringWithFormat:@"%@ — not available (it had not been downloaded before the unsend)", name];
-                l.font = [UIFont italicSystemFontOfSize:13.0];
-            }
-            l.textColor = [UIColor secondaryLabelColor];
-            CGSize sz = [l sizeThatFits:CGSizeMake(contentW, CGFLOAT_MAX)];
-            CGFloat h = ceil(sz.height);
-            l.frame = CGRectMake(pad, cy, contentW, h);
-            [self addSubview:l];
-            cy += h + spacing;
-            hasBlock = YES;
+            [blocks addObject:@{@"kind": @"note", @"text": [NSString stringWithFormat:@"%@ — not available (it had not been downloaded before the unsend)", name]}];
         }
     }
 
-    if (!hasBlock) {
-        UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(pad, cy, contentW, 20.0)];
+    // Width of a text bubble hugs the text (up to maxWidth), like a real iMessage bubble.
+    CGFloat textNaturalW = 0.0;
+    if (hasText) {
+        CGRect r = [text boundingRectWithSize:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)
+                                      options:NSStringDrawingUsesLineFragmentOrigin
+                                   attributes:@{NSFontAttributeName: font}
+                                      context:nil];
+        textNaturalW = ceil(r.size.width);
+    }
+
+    // Decide image display widths / heights.
+    CGFloat maxImageH = 230.0;
+    for (NSMutableDictionary *blk in blocks) {
+        if (![blk[@"kind"] isEqualToString:@"image"]) continue;
+        UIImage *img = blk[@"image"];
+        CGFloat iw = img.size.width, ih = img.size.height;
+        CGFloat displayW = maxInnerW;
+        if (!hasText) {
+            CGFloat natural = (iw > 0.0) ? iw : maxInnerW;
+            displayW = MIN(maxInnerW, MAX(120.0, natural));
+        }
+        CGFloat displayH = (iw > 0.0 && ih > 0.0) ? (displayW * ih / iw) : 140.0;
+        if (displayH > maxImageH) {
+            displayH = maxImageH;
+            if (iw > 0.0 && ih > 0.0) displayW = MIN(displayW, displayH * iw / ih);
+        }
+        blk[@"w"] = @(displayW);
+        blk[@"h"] = @(ceil(displayH));
+    }
+
+    CGFloat bubbleW = 0.0;
+    if (hasText) bubbleW = MIN(maxWidth, MAX(48.0, textNaturalW + hPad * 2.0));
+    for (NSDictionary *blk in blocks) {
+        if ([blk[@"kind"] isEqualToString:@"image"]) {
+            bubbleW = MAX(bubbleW, [blk[@"w"] doubleValue] + hPad * 2.0);
+        } else {
+            bubbleW = MAX(bubbleW, MIN(maxWidth, 220.0));
+        }
+    }
+    if (bubbleW <= 0.0) bubbleW = MIN(maxWidth, 220.0);
+    bubbleW = MIN(maxWidth, MAX(bubbleW, 48.0));
+    CGFloat innerW = MAX(30.0, bubbleW - hPad * 2.0);
+    self.panelWidth = bubbleW;
+
+    // Lay out vertically.
+    CGFloat y = vPad;
+
+    if (hasText) {
+        UITextView *tv = [[UITextView alloc] init];
+        tv.backgroundColor = [UIColor clearColor];
+        tv.editable = NO;
+        tv.selectable = YES;
+        tv.scrollEnabled = NO;
+        tv.textContainerInset = UIEdgeInsetsZero;
+        tv.textContainer.lineFragmentPadding = 0.0;
+        tv.font = font;
+        tv.textColor = textColor;
+        tv.text = text;
+        tv.dataDetectorTypes = UIDataDetectorTypeNone;
+        CGSize fit = [tv sizeThatFits:CGSizeMake(innerW, CGFLOAT_MAX)];
+        CGFloat h = ceil(fit.height);
+        tv.frame = CGRectMake(hPad, y, innerW, h);
+        [self addSubview:tv];
+        y += h;
+        if (blocks.count) y += gap;
+    }
+
+    for (NSUInteger i = 0; i < blocks.count; i++) {
+        NSDictionary *blk = blocks[i];
+        if ([blk[@"kind"] isEqualToString:@"image"]) {
+            UIImage *img = blk[@"image"];
+            CGFloat w = MIN(innerW, [blk[@"w"] doubleValue]);
+            CGFloat h = [blk[@"h"] doubleValue];
+            if ((!hasText) && w < innerW) {
+                // image-only bubble: keep the tight width that drove bubbleW
+                w = MAX(40.0, bubbleW - hPad * 2.0);
+            }
+            UIImageView *iv = [[UIImageView alloc] initWithImage:img];
+            iv.contentMode = UIViewContentModeScaleAspectFill;
+            iv.clipsToBounds = YES;
+            iv.layer.cornerRadius = 12.0;
+            iv.layer.cornerCurve = kCACornerCurveContinuous;
+            iv.frame = CGRectMake(hPad, y, w, h);
+            iv.accessibilityLabel = [blk[@"name"] isKindOfClass:[NSString class]] ? blk[@"name"] : @"image";
+            [self addSubview:iv];
+            y += h;
+        } else {
+            UILabel *l = [[UILabel alloc] init];
+            l.numberOfLines = 0;
+            l.text = [blk[@"text"] isKindOfClass:[NSString class]] ? blk[@"text"] : @"";
+            l.font = [UIFont italicSystemFontOfSize:13.0];
+            l.textColor = self.outgoing ? [UIColor colorWithWhite:1.0 alpha:0.85] : [UIColor secondaryLabelColor];
+            CGSize sz = [l sizeThatFits:CGSizeMake(innerW, CGFLOAT_MAX)];
+            CGFloat h = ceil(sz.height);
+            l.frame = CGRectMake(hPad, y, innerW, h);
+            [self addSubview:l];
+            y += h;
+        }
+        if (i + 1 < blocks.count) y += gap;
+    }
+
+    if (!hasText && !blocks.count) {
+        UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(hPad, y, innerW, 20.0)];
         l.text = @"(no recoverable content)";
         l.font = [UIFont italicSystemFontOfSize:13.0];
-        l.textColor = [UIColor secondaryLabelColor];
+        l.textColor = self.outgoing ? [UIColor colorWithWhite:1.0 alpha:0.85] : [UIColor secondaryLabelColor];
         [self addSubview:l];
-        cy += 20.0 + spacing;
-        hasBlock = YES;
+        y += 20.0;
     }
-    if (hasBlock) cy -= spacing;
-    self.panelHeight = MAX(cy + 12.0, 28.0);
-}
 
-- (void)handleClose {
-    if (self.onClose) self.onClose();
+    self.panelHeight = ceil(y + vPad);
 }
 
 @end
@@ -271,7 +306,7 @@ static BOOL ULIsImageAttachment(NSDictionary *att) {
 #pragma mark - Inline expansion state
 
 static char ULCellKeyAssoc;
-static const CGFloat ULExpandedSideMargin = 16.0;
+static const CGFloat ULExpandedSideMargin = 12.0;
 static const CGFloat ULExpandedTopGap = 6.0;
 static const CGFloat ULExpandedBottomGap = 10.0;
 
@@ -443,9 +478,11 @@ static void ULAdjustStampCell(UIView *cell) {
         [panel removeFromSuperview];
         [cell addSubview:panel];
     }
-    CGFloat pw = MIN(CGRectGetWidth(panel.bounds), W - ULExpandedSideMargin * 2.0);
+    CGFloat naturalW = panel.panelWidth > 0.0 ? panel.panelWidth : CGRectGetWidth(panel.bounds);
+    CGFloat pw = MIN(naturalW, W - ULExpandedSideMargin * 2.0);
     CGFloat ph = panel.panelHeight;
-    CGRect target = CGRectMake(ULExpandedSideMargin, baseH + ULExpandedTopGap, pw, ph);
+    CGFloat px = panel.outgoing ? (W - ULExpandedSideMargin - pw) : ULExpandedSideMargin;
+    CGRect target = CGRectMake(px, baseH + ULExpandedTopGap, pw, ph);
     if (!CGRectEqualToRect(panel.frame, target)) {
         panel.frame = target;
     }
@@ -486,8 +523,10 @@ static BOOL ULHandleRetractionTap(UIViewController *vc, id item) {
         if (!cv) return NO;
         CGFloat W = CGRectGetWidth(cv.bounds);
         if (W < 200.0) W = CGRectGetWidth(UIScreen.mainScreen.bounds);
-        CGFloat panelW = W - ULExpandedSideMargin * 2.0;
-        if (panelW < 120.0) return NO;
+        CGFloat maxBubbleW = MIN(W - ULExpandedSideMargin * 2.0 - 48.0, 320.0);
+        if (maxBubbleW < 140.0) maxBubbleW = W - ULExpandedSideMargin * 2.0;
+        if (maxBubbleW < 120.0) return NO;
+        BOOL outgoing = [event[@"isFromMe"] boolValue];
 
         // Capture the unexpanded geometry of the tapped row, so the stamp and card
         // stay put if the cell's height changes through an animation/layout pass.
@@ -511,17 +550,12 @@ static BOOL ULHandleRetractionTap(UIViewController *vc, id item) {
             ULCollapseExpanded(ULExpandedVC, NO);
         }
         if (ULExpandedPanel) [ULExpandedPanel removeFromSuperview];
-        ULUnsentPanelView *panel = [ULUnsentPanelView panelWithEvent:event
+        ULUnsentPanelView *panel = [ULUnsentPanelView bubbleWithEvent:event
                                                              baseDir:ULBaseDir
-                                                               width:panelW
+                                                            maxWidth:maxBubbleW
+                                                            outgoing:outgoing
                                                           messageKey:key];
-        if (!panel) return NO;
-
-        __weak UIViewController *weakVC = vc;
-        panel.onClose = ^{
-            UIViewController *strongVC = weakVC;
-            if (strongVC) ULCollapseExpanded(strongVC, YES);
-        };
+        if (!panel || panel.panelHeight <= 0.0) return NO;
 
         ULExpandedPanel = panel;
         ULExpandedKey = [key copy];
