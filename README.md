@@ -23,14 +23,21 @@ An iMessage unsend command carries only the target GUID/part index — never the
 
 ### In-iMessage viewer
 
-`UnsentLoggerUI` hooks the transcript view controller in ChatKit (used by MobileSMS):
+`UnsentLoggerUI` hooks ChatKit in MobileSMS so recovered content opens **inline in the transcript**, directly under the "You unsent a message" / "<Name> unsent a message" line:
 
 | Class | Method | Why |
 |---|---|---|
-| `CKTranscriptCollectionViewController` | `-_handleTapOnMessageRetractionChatItem:` | called when the "You unsent a message" / "<Name> unsent a message" stamp is tapped. If the log has the original content for that message GUID + part index, the hook shows (or hides, on a second tap) the recovered card instead of doing nothing. |
-| `CKTranscriptCollectionViewController` | `-scrollViewDidScroll:` | keeps the card attached under (or above) its stamp while scrolling; hides it if the stamp scrolls off screen. |
+| `CKTranscriptCollectionViewController` | `-_handleTapOnMessageRetractionChatItem:` | tap on a retraction stamp. If the log has an event for that message GUID + part index, toggles the inline expansion (second tap collapses); tapping another retraction line collapses the previous one. Without a logged event it falls through to Apple's normal behavior (e.g. the retry alert on a failed retraction). |
+| `CKChatItem` | `-size` | adds the bubble's height to the expanded retraction item only (class-guarded, keyed by message GUID + part index), so the transcript makes room for it. |
+| `CKTranscriptStampCell` | `-configureForChatItem:context:` / `-layoutSubviews` / `-prepareForReuse` | hosts the recovered bubble under the stamp text, moves the stamp text into the top band, and cleans up on cell reuse. |
 
-The card shows **"Original message"**, the unsend date, the original text (selectable), and images from `attachments/`; missing images are listed with a note. It is capped at half the screen and scrolls internally. It has an ✕ button, and tapping the same "unsent a message" line again collapses it. Tapping a different retraction line replaces the card. If there is no logged event for a message, the tap falls through to Apple's normal behavior (for example the retry alert on a failed retraction).
+The recovered message is rendered like an iMessage bubble from the sender, with no header, date or close button:
+
+- incoming ("<Name> unsent a message") — gray bubble, left-aligned (`#2B2B2E` in dark mode, `#E9E9EB` in light mode)
+- outgoing ("You unsent a message") — blue (`systemBlue`) bubble, right-aligned, white text
+- width hugs the text up to the available width (max 320 pt), 17 pt text, 18 pt corner radius
+- attached images render inside the bubble (capped at 230 pt tall); unavailable attachments are listed as a note
+- expanding auto-scrolls the bubble into view if it would fall below the visible transcript area
 
 ## Logs on the device
 
@@ -73,7 +80,7 @@ Uninstall: `dpkg -r com.local.unsentlogger` (the log folder is left in place; de
 
 The device's `imagent` is an **arm64e ABI v2 (ptrauth)** process. Theos on Linux bundles Apple clang 13, which only emits arm64e ABI v1; those slices either are rejected or crash on load on an A15 running iOS 16. Build on macOS with Xcode's toolchain instead.
 
-The included GitHub Actions workflow does exactly that (`macos-latest`, Theos, `ldid`, `dpkg`):
+The included GitHub Actions workflow does exactly that (GitHub-hosted macOS runner, Theos, `ldid`, `dpkg`; currently `macos-15-intel` because `macos-13` is retired and `macos-latest` has long capacity queues):
 
 ```sh
 gh workflow run build.yml --repo 52-12/unsentlogger
